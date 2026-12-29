@@ -32,6 +32,7 @@
         <button role="tab" id="tab-bord" data-view="bord">Bord</button>
         <button role="tab" id="tab-tijdlijn" data-view="tijdlijn">Tijdlijn</button>
         <button role="tab" id="tab-boodschappen" data-view="boodschappen">Benodigdheden</button>
+        <button role="tab" id="tab-logboek" data-view="logboek" hidden>Logboek</button>
       </div>
       <div class="filters">
         <select id="f-phase" aria-label="Fase">
@@ -90,6 +91,11 @@
     </div>
     <div id="shoplist"></div>
   </section>
+  <section id="view-logboek" class="logbook" aria-label="Logboek" hidden>
+    <div class="shop-bar"><label class="lg-f">Wie <select id="lg-who"><option value="">Iedereen</option></select></label></div>
+    <div id="lg"></div>
+    <button id="lg-more" class="ghost" hidden>Oudere wijzigingen tonen</button>
+  </section>
 </main>
 
 <dialog id="dlg">
@@ -108,6 +114,7 @@
     </div>
     <fieldset class="rooms"><legend>Subtaken</legend><div id="e-subs"></div><button type="button" id="e-addsub" class="addcol">+ Subtaak toevoegen</button></fieldset>
     <fieldset class="rooms"><legend>Materialenlijst (vink aan wat je al in huis hebt)</legend><div id="e-mats"></div><button type="button" id="e-addmat" class="addcol">+ Materiaal toevoegen</button><p id="e-mattotal" class="hint"></p></fieldset>
+    <button type="button" id="e-photos" class="ghost">Foto's</button>
     <fieldset class="rooms"><legend>Bestellen of aanvragen</legend>
       <div class="grid2">
         <label>Uiterlijk bestellen of aanvragen<input id="e-orderby" type="date"></label>
@@ -138,6 +145,23 @@
   <div class="v-head"><h2 id="v-title"></h2><button type="button" id="v-close" class="l-del" aria-label="Video sluiten">×</button></div>
   <div id="v-frame"></div>
   <div class="v-foot"><div id="v-list"></div><a id="v-ext" target="_blank" rel="noopener noreferrer">Openen in nieuw tabblad</a></div>
+</dialog>
+
+<dialog id="pd" aria-labelledby="pd-title">
+  <div class="v-head"><h2 id="pd-title"></h2><button type="button" id="pd-close" class="l-del" aria-label="Foto's sluiten">×</button></div>
+  <p id="pd-msg" class="hint" role="status" hidden></p>
+  <div id="pd-grid"></div>
+  <div id="pd-big" hidden>
+    <img id="pb-img" alt="">
+    <div class="pb-bar">
+      <button type="button" id="pb-back" class="ghost">Alle foto's</button>
+      <button type="button" id="pb-prev" class="ghost" aria-label="Vorige foto">‹</button>
+      <button type="button" id="pb-next" class="ghost" aria-label="Volgende foto">›</button>
+      <span id="pb-date" class="hint"></span><span class="grow"></span>
+      <select id="pb-kind" aria-label="Moment"><option value="voor">Voor</option><option value="tijdens">Tijdens</option><option value="na">Na</option></select>
+      <button type="button" id="pb-del" class="danger">Verwijderen</button>
+    </div>
+  </div>
 </dialog>
 
 <div id="tip" role="tooltip" hidden></div>

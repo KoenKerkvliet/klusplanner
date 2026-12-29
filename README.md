@@ -7,6 +7,8 @@ Een klusbord in Trello-stijl voor de verbouwing van de nieuwe woning (sleutels 1
 - Klussen toevoegen, bewerken en verwijderen, met ruimte, fase (vóór of na de verhuizing), budget, start, eind en notities.
 - Subtaken met voortgang, af te vinken op de kaart. Notities lees je via het icoon op de kaart. Video's van YouTube en Vimeo speel je af binnen het bord.
 - **Benodigdheden**: alle materialen van de klussen plus losse spullen, per winkel, af te vinken als je ze in huis hebt. Losse spullen staan als rijen `item:<id>` in `klusbord_settings`.
+- **Foto's** per klus (voor, tijdens, na), verkleind en besloten opgeslagen in Supabase Storage.
+- **Logboek**: wie wat wanneer heeft aangepast, bijgehouden door de database zelf.
 - Filteren op fase en ruimte, zoeken, en ongedaan maken (Ctrl+Z).
 
 Geen build-stap: gewone HTML, CSS en JavaScript.
@@ -18,6 +20,7 @@ Geen build-stap: gewone HTML, CSS en JavaScript.
 | `app.js` | Alle logica: bord, tijdlijn, slepen, bewerken en opslag |
 | `config.js` | Adres en publishable key van Supabase |
 | `supabase/schema.sql` | Tabellen en beveiliging |
+| `supabase/update-2-logboek-fotos.sql` | Uitbreiding: logboek en foto's (na schema.sql uitvoeren) |
 | `vendor/supabase.js` | supabase-js 2.121.0 |
 
 ## Lokaal draaien

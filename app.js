@@ -29,6 +29,8 @@ const roomsOf = c => Array.isArray(c.rooms) ? c.rooms : c.room ? [c.room] : [];
 const HOUSES = { nieuw: "Nieuwe woning", huidig: "Huidige woning" };
 const DAY = 86400000;
 const LS_KEY = "klusbord.v1";
+const BUCKET = "klusbord-fotos";
+const LOG_PAGE = 100;
 
 // ---------- Hulpjes ----------
 const $ = id => document.getElementById(id);
@@ -137,6 +139,39 @@ function supaStore(sb) {
         .subscribe(s => { if (s === "SUBSCRIBED") load(); });
       document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
     },
+    // Foto's: gegevens in klusbord_photos, bestanden in een besloten bucket. null = uitbreiding nog niet geïnstalleerd.
+    watchPhotos(cb) {
+      let on = false;
+      const load = async () => {
+        const { data, error } = await sb.from("klusbord_photos").select("*").order("created_at");
+        if (error) { console.error(error); if (!on) cb(null); return; }
+        cb(data);
+        if (on) return;
+        on = true;
+        sb.channel("klusbord-photos").on("postgres_changes", { event: "*", schema: "public", table: "klusbord_photos" }, load)
+          .subscribe(s => { if (s === "SUBSCRIBED") load(); });
+      };
+      load();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+    },
+    async addPhoto(row, big, small) {
+      const b = sb.storage.from(BUCKET), o = { contentType: "image/jpeg", cacheControl: "31536000" };
+      try {
+        ok(await b.upload(row.path, big, o)); ok(await b.upload(row.thumb, small, o));
+        ok(await sb.from("klusbord_photos").insert(row));
+      } catch (e) { await b.remove([row.path, row.thumb]).catch(() => {}); throw e; }
+    },
+    async movePhoto(id, kind) { ok(await sb.from("klusbord_photos").update({ kind }).eq("id", id)); },
+    async removePhoto(p) {
+      ok(await sb.from("klusbord_photos").delete().eq("id", p.id));
+      ok(await sb.storage.from(BUCKET).remove([p.path, p.thumb]));
+    },
+    async photoUrls(paths) { return ok(await sb.storage.from(BUCKET).createSignedUrls(paths, 3600)); },
+    async log(before) {
+      let q = sb.from("klusbord_log").select("*").order("id", { ascending: false }).limit(LOG_PAGE);
+      if (before) q = q.lt("id", before);
+      return ok(await q);
+    },
     async saveItem({ id, ...data }) { ok(await sb.from("klusbord_settings").upsert({ id: "item:" + id, data })); },
     async removeItem(id) { ok(await sb.from("klusbord_settings").delete().eq("id", "item:" + id)); },
     async saveSettings(data) { ok(await sb.from("klusbord_settings").upsert({ id: "main", data })); },
@@ -207,6 +242,7 @@ function render() {
   renderRooms();
   if (state.view === "bord") renderBoard();
   else if (state.view === "tijdlijn") { renderTimeline(); renderLoad(); }
+  else if (state.view === "logboek") renderLog();
   else renderShopping();
 }
 
@@ -256,6 +292,13 @@ function videoChip(c) {
   const n = Array.isArray(c.links) ? c.links.length : 0;
   return n ? `<button type="button" class="chip vid" data-act="video">▶ ${n === 1 ? "video" : `${n} video's`}</button>` : "";
 }
+let photos = null;   // null zolang foto's niet beschikbaar zijn
+const photosOf = id => (photos || []).filter(p => p.card_id === id);
+function photoIcon(c) {
+  if (!photos) return "";
+  const n = photosOf(c.id).length;
+  return `<button type="button" class="note-i ph-i${n ? " has" : ""}" data-act="photos" aria-label="${n ? `${n} foto's bekijken` : "Foto toevoegen"}" title="Foto's"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 5h2.500l1-2h5l1 2H14v8H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8.800" r="2.300" fill="none" stroke="currentColor" stroke-width="1.400"/></svg>${n || ""}</button>`;
+}
 function noteIcon(c) {
   return String(c.notes || "").trim() ? `<button type="button" class="note-i" data-act="note" aria-label="Notitie lezen"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2h10v8l-4 4H3zM9 14v-4h4M5.5 5.5h5M5.5 8h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></button>` : "";
 }
@@ -280,7 +323,7 @@ function cardHTML(c) {
   const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
   return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
     <div class="t">${esc(c.title)}</div>
-    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
+    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}${photoIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
   </article>`;
 }
 
@@ -450,6 +493,9 @@ function setView(v) {
   $("view-bord").hidden = v !== "bord";
   $("view-tijdlijn").hidden = v !== "tijdlijn";
   $("view-boodschappen").hidden = v !== "boodschappen";
+  $("view-logboek").hidden = v !== "logboek";
+  for (const f of document.querySelectorAll(".filters select")) f.hidden = v === "logboek";
+  if (v === "logboek") loadLog();
   if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
   render();
 }
@@ -484,6 +530,8 @@ function openEditor(card, preset = {}) {
   $("e-end").value = editing.end || "";
   $("e-notes").value = editing.notes || "";
   $("e-del").hidden = !card;
+  $("e-photos").hidden = !card || !photos;
+  if (card && photos) $("e-photos").textContent = photosOf(card.id).length ? `Foto's bekijken of toevoegen (${photosOf(card.id).length})` : "Foto's toevoegen";
   document.documentElement.classList.add("modal");
   $("dlg").showModal();
   if (!card) $("e-title").focus(); else $("dlg").scrollTop = 0;
@@ -510,9 +558,13 @@ $("form").addEventListener("submit", e => {
     notes: $("e-notes").value.trim(),
     order: before && before.status === status ? before.order : nextOrder(status),
   };
-  card.budget = cost(card);
+  // Alleen velden die hier veranderd zijn overnemen, zodat je niet overschrijft wat iemand anders intussen aanpaste.
+  if (before) for (const k of Object.keys(card)) if (k !== "id" && k !== "order" && canon(card[k]) === canon(editing[k])) card[k] = before[k];
+  if (before) card.order = before.status === card.status ? before.order : nextOrder(card.status);
+  const full = before ? { ...before, ...card } : card;
+  full.budget = cost(full);
   $("dlg").close(); editing = null;
-  put(card, before);
+  put(full, before);
 });
 // Videolinks (tutorials): meerdere per klus. Alleen https-links worden klikbaar.
 const safeUrl = u => /^https:\/\/[^\s]+$/i.test(String(u || "").trim()) ? String(u).trim() : null;
@@ -780,6 +832,7 @@ function cardAction(el) {
     if (c.links.length === 1 && !embedOf(c.links[0].url) && safeUrl(c.links[0].url)) window.open(safeUrl(c.links[0].url), "_blank", "noopener");
     else openVideo(c.links, c.title);
   } else if (el.dataset.act === "note") showTip(el);
+  else if (el.dataset.act === "photos") openPhotos(c);
   else if (el.dataset.act === "list") {
     const k = `${id}/${el.dataset.kind}`;
     openLists.has(k) ? openLists.delete(k) : openLists.add(k);
@@ -820,6 +873,184 @@ document.addEventListener("pointerdown", e => { if (!e.target.closest('#tip,[dat
 document.addEventListener("keydown", e => { if (e.key === "Escape") hideTip(); });
 addEventListener("scroll", e => { if (e.target !== $("tip")) hideTip(); }, true);
 
+// ---------- Foto's ----------
+const KINDS = { voor: "Voor", tijdens: "Tijdens", na: "Na" };
+let pdCard = null, pdBig = null, pdBusy = 0;
+const urls = new Map();   // pad -> { url, until }; ondertekende links zijn een uur geldig
+async function signed(paths) {
+  const need = [...new Set(paths)].filter(p => !(urls.get(p) && urls.get(p).until > Date.now()));
+  if (need.length) for (const r of await store.photoUrls(need)) if (r.signedUrl) urls.set(r.path, { url: r.signedUrl, until: Date.now() + 50 * 60000 });
+  return p => (urls.get(p) || {}).url || "";
+}
+const pdMsg = t => { $("pd-msg").textContent = t || ""; $("pd-msg").hidden = !t; };
+function openPhotos(c) {
+  pdCard = c.id; pdBig = null; pdMsg(pdBusy ? "Foto's uploaden…" : "");
+  $("pd-title").textContent = `Foto's: ${c.title}`;
+  document.documentElement.classList.add("modal");
+  $("pd").showModal(); renderPhotos();
+}
+async function renderPhotos() {
+  const list = Object.keys(KINDS).flatMap(k => photosOf(pdCard).filter(p => p.kind === k));
+  const big = list.find(p => p.id === pdBig);
+  if (!big) pdBig = null;
+  $("pd-grid").hidden = !!big; $("pd-big").hidden = !big;
+  if (!big) $("pd-grid").innerHTML = Object.entries(KINDS).map(([k, name]) => `<section><h3>${name}</h3><div class="pg">${
+    list.filter(p => p.kind === k).map(p => `<button type="button" data-p="${esc(p.id)}" aria-label="Foto ${name.toLowerCase()} van ${esc(fmtD.format(new Date(p.created_at)))}"><img alt="" data-src="${esc(p.thumb)}"></button>`).join("")
+  }<label class="p-add"><input type="file" accept="image/*" multiple data-kind="${k}"><span>+ Foto toevoegen</span></label></div></section>`).join("");
+  try {
+    const url = await signed(big ? [big.path] : list.map(p => p.thumb));
+    if (big) {
+      if (pdBig !== big.id) return;
+      const i = list.indexOf(big);
+      $("pb-img").src = url(big.path); $("pb-img").alt = `${KINDS[big.kind]}: ${$("pd-title").textContent}`;
+      $("pb-kind").value = big.kind;
+      $("pb-date").textContent = `${new Date(big.created_at).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })} · ${i + 1} van ${list.length}`;
+      $("pb-prev").disabled = i === 0; $("pb-next").disabled = i === list.length - 1;
+      $("pb-prev").onclick = () => { pdBig = list[i - 1].id; renderPhotos(); };
+      $("pb-next").onclick = () => { pdBig = list[i + 1].id; renderPhotos(); };
+    } else for (const im of $("pd-grid").querySelectorAll("img[data-src]")) im.src = url(im.dataset.src);
+  } catch (e) { pdMsg("Kon de foto's niet laden. Controleer je verbinding."); console.error(e); }
+}
+// Verkleint in de browser; daarmee verdwijnt ook de locatie die telefoons in foto's opslaan.
+async function shrink(bmp, max, q) {
+  const f = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas");
+  cv.width = Math.max(1, Math.round(bmp.width * f)); cv.height = Math.max(1, Math.round(bmp.height * f));
+  const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
+  const b = await new Promise(r => cv.toBlob(r, "image/jpeg", q));
+  if (!b) throw new Error("toBlob");
+  return b;
+}
+async function addPhotos(files, card_id, kind) {
+  const bad = []; let n = 0;
+  pdBusy++;
+  for (const f of files) {
+    pdMsg(`Foto ${++n} van ${files.length} uploaden…`);
+    let bmp;
+    try { bmp = await createImageBitmap(f, { imageOrientation: "from-image" }); }
+    catch (e) { bad.push(`${f.name} kan deze browser niet lezen (probeer JPG of PNG)`); continue; }
+    try {
+      const id = crypto.randomUUID(), row = { id, card_id, kind, path: `${card_id}/${id}.jpg`, thumb: `${card_id}/${id}_klein.jpg` };
+      await store.addPhoto(row, await shrink(bmp, 2000, .82), await shrink(bmp, 480, .75));
+      if (!photos.some(p => p.id === id)) photos = [...photos, { ...row, created_at: new Date().toISOString() }];
+      render(); if ($("pd").open) renderPhotos();
+    } catch (e) { bad.push(`${f.name} is niet geüpload, probeer het opnieuw`); console.error(e); }
+    finally { bmp.close(); }
+  }
+  pdBusy--;
+  pdMsg(bad.length ? `Niet gelukt: ${bad.join("; ")}.` : "");
+}
+$("pd-grid").addEventListener("change", e => { const i = e.target; if (i.type === "file" && i.files.length) addPhotos([...i.files], pdCard, i.dataset.kind); });
+$("pd-grid").addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (b) { pdBig = b.dataset.p; renderPhotos(); } });
+$("pb-back").addEventListener("click", () => { pdBig = null; renderPhotos(); });
+$("pb-kind").addEventListener("change", async e => {
+  const id = pdBig, kind = e.target.value;
+  try { await store.movePhoto(id, kind); photos = photos.map(p => p.id === id ? { ...p, kind } : p); pdMsg(""); }
+  catch (err) { pdMsg("Wijzigen mislukt. Probeer het opnieuw."); console.error(err); }
+  renderPhotos();
+});
+$("pb-del").addEventListener("click", async () => {
+  const p = photos.find(x => x.id === pdBig);
+  if (!p || !confirm("Deze foto definitief verwijderen?")) return;
+  try { await store.removePhoto(p); pdMsg(""); } catch (e) { pdMsg("Verwijderen mislukt. Probeer het opnieuw."); console.error(e); return; }
+  photos = photos.filter(x => x.id !== p.id); pdBig = null; render(); renderPhotos();
+});
+$("pd-close").addEventListener("click", () => $("pd").close());
+$("pd").addEventListener("click", e => { if (e.target === $("pd")) $("pd").close(); });
+$("pd").addEventListener("keydown", e => { if (pdBig && e.target.tagName !== "SELECT") { if (e.key === "ArrowLeft") $("pb-prev").click(); if (e.key === "ArrowRight") $("pb-next").click(); } });
+$("pd").addEventListener("close", () => { pdBig = null; $("pb-img").removeAttribute("src"); if (!$("dlg").open) document.documentElement.classList.remove("modal"); });
+$("e-photos").addEventListener("click", () => { const c = editing && cards.find(x => x.id === editing.id); if (c) openPhotos(c); });
+
+// ---------- Logboek ----------
+// De database schrijft het logboek zelf; hier vertalen we de regels naar leesbare tekst.
+let log = null, logEnd = false, logErr = "";
+// Vergelijkbare tekst van een waarde: volgorde van velden en lege waarden tellen niet mee.
+function canon(v) {
+  const f = x => Array.isArray(x) ? x.map(f) : x && typeof x === "object"
+    ? Object.fromEntries(Object.keys(x).sort().map(k => [k, f(x[k])]).filter(([, y]) => y !== null && y !== "" && y !== false)) : x;
+  const r = f(v);
+  return r === undefined || r === null || r === "" || r === false || (Array.isArray(r) && !r.length) ? "" : JSON.stringify(r);
+}
+const day = v => parse(v) ? fmtD.format(parse(v)) : "", euro = v => num(v) === null ? "" : fmtE.format(num(v));
+const plain = v => String(v ?? ""), short = v => { const t = plain(v).replace(/\s+/g, " "); return t.length > 120 ? t.slice(0, 117) + "…" : t; };
+const FIELDS = {
+  title: ["naam", plain], name: ["naam", plain], status: ["status", v => v ? statusOf(v).name : ""], phase: ["fase", v => PHASES[v] || ""],
+  house: ["woning", v => HOUSES[v] || plain(v)], who: ["uitvoering", v => WHO[v || ""] || ""], start: ["start", day], end: ["eind", day],
+  orderBy: ["uiterlijk bestellen", day], ordered: ["besteld", v => v ? "ja" : "nee"], bought: ["in huis", v => v ? "ja" : "nee"],
+  hours: ["eigen uren", plain], helpers: ["helpers", v => (v || []).join(", ")], material: ["materiaal", euro], labor: ["arbeid", euro],
+  rooms: ["ruimtes", v => (v || []).join(", ")], notes: ["notitie", short], qty: ["aantal", plain], price: ["prijs", euro], shop: ["winkel", plain], artnr: ["artikelnummer", plain],
+  hoursPerWeek: ["beschikbare uren per week", plain],
+};
+const LISTF = { subtasks: ["subtaak", s => s.title, "done", "afgevinkt", "weer open"], materials: ["materiaal", s => s.name, "bought", "in huis", "weer nodig"], expenses: ["bon", s => s.desc || euro(s.amount)], links: ["link", s => s.title || s.url] };
+function listDiff(k, o, n) {
+  const [name, key, flag, on, off] = LISTF[k], out = [], rest = [...(o || [])];
+  for (const x of n || []) {
+    const i = rest.findIndex(y => key(y) === key(x));
+    if (i < 0) { out.push(`${name} “${short(key(x))}” toegevoegd`); continue; }
+    const [y] = rest.splice(i, 1);
+    if (flag && !!x[flag] !== !!y[flag]) out.push(`${name} “${short(key(x))}” ${x[flag] ? on : off}`);
+    if (canon({ ...x, [flag]: 0 }) !== canon({ ...y, [flag]: 0 })) out.push(`${name} “${short(key(x))}” gewijzigd`);
+  }
+  for (const y of rest) out.push(`${name} “${short(key(y))}” verwijderd`);
+  return out;
+}
+function describe(e) {
+  const ch = e.changes || {};
+  if (e.kind === "photo") {
+    const k = v => (KINDS[v] || "").toLowerCase(), [o, n] = ch.kind || [];
+    return [e.action === "insert" ? `foto toegevoegd (${k(n)})` : e.action === "delete" ? `foto verwijderd (${k(o)})` : `foto verplaatst van ${k(o)} naar ${k(n)}`];
+  }
+  if (e.action !== "update" && e.kind !== "settings") return [(e.kind === "item" ? "los item " : "klus ") + (e.action === "insert" ? "toegevoegd" : "verwijderd")];
+  return Object.entries(ch).flatMap(([k, [o, n]]) => {
+    if (canon(o) === canon(n)) return [];
+    if (LISTF[k]) return listDiff(k, o, n);
+    const [name, f] = FIELDS[k] || [k, short], a = f(o), b = f(n);
+    return [b === "" ? `${name} leeggemaakt (was ${a})` : a === "" ? `${name}: ${b}` : `${name}: ${a} → ${b}`];
+  });
+}
+let logBusy = false, logAgain = false;
+async function loadLog(older) {
+  if (!store || !store.log) return;
+  if (logBusy) { logAgain = true; return; }
+  logBusy = true;
+  try {
+    const rows = await store.log(older && log && log.length ? log[log.length - 1].id : null);
+    if (older || !log || !log.length) { log = [...(older && log || []), ...rows]; logEnd = rows.length < LOG_PAGE; }
+    else {   // nieuwste regels bovenaan toevoegen, eerder geladen oudere regels bewaren
+      const last = rows.length ? rows[rows.length - 1].id : 0;
+      if (last > log[0].id) { log = rows; logEnd = rows.length < LOG_PAGE; }
+      else log = [...rows, ...log.filter(x => x.id < last)];
+    }
+    logErr = "";
+  } catch (e) {
+    console.error(e);
+    logErr = e.code === "PGRST205" || e.code === "42P01" ? "Het logboek is nog niet ingeschakeld. Voer eerst het nieuwe script uit in Supabase." : "Kon het logboek niet laden. Controleer je verbinding.";
+  } finally { logBusy = false; }
+  if (state.view === "logboek") renderLog();
+  if (logAgain) { logAgain = false; loadLog(); }
+}
+function renderLog() {
+  if (logErr || !log) { $("lg").innerHTML = `<p class="hint">${esc(logErr || "Logboek laden…")}</p>`; $("lg-more").hidden = true; return; }
+  const sel = $("lg-who"), who = sel.value, q = state.q.trim().toLowerCase();
+  const names = [...new Set([...log.map(e => e.who), ...(who ? [who] : [])])].sort();
+  sel.innerHTML = `<option value="">Iedereen</option>` + names.map(n => `<option>${esc(n)}</option>`).join(""); sel.value = who;
+  let html = "", prev = "";
+  for (const e of log) {
+    if (who && e.who !== who) continue;
+    const what = describe(e), at = new Date(e.at);
+    if (!what.length) continue;
+    const title = e.title || (e.kind === "settings" ? "Instellingen" : e.kind === "photo" ? "Verwijderde klus" : "Naamloos");
+    if (q && !`${title} ${e.who} ${what.join(" ")}`.toLowerCase().includes(q)) continue;
+    const d = at.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    if (d !== prev) { html += `${prev ? "</ul>" : ""}<h3 class="sg">${esc(d)}</h3><ul class="lg-l">`; prev = d; }
+    const id = (e.kind === "card" || e.kind === "photo") && cards.some(c => c.id === e.ref) ? e.ref : null;
+    html += `<li><time>${esc(at.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }))}</time><div><b>${esc(e.who)}</b> · ${id ? `<button class="linkish" data-edit="${esc(id)}">${esc(title)}</button>` : esc(title)}${what.map(w => `<div class="lg-w">${esc(w)}</div>`).join("")}</div></li>`;
+  }
+  $("lg").innerHTML = prev ? html + "</ul>" : `<p class="hint">${log.length ? "Geen wijzigingen gevonden met dit filter." : "Nog geen wijzigingen. Alles wat jullie vanaf nu aanpassen, verschijnt hier."}</p>`;
+  $("lg-more").hidden = logEnd;
+}
+$("lg-who").addEventListener("change", renderLog);
+$("lg-more").addEventListener("click", () => loadLog(true));
+
 // ---------- Overige knoppen ----------
 document.addEventListener("click", e => {
   const add = e.target.closest("[data-add]");
@@ -841,7 +1072,7 @@ $("f-house").addEventListener("change", e => { state.house = e.target.value; ren
 $("f-room").addEventListener("change", e => { state.room = e.target.value; render(); });
 $("f-who").addEventListener("change", e => { state.who = e.target.value; render(); });
 $("f-q").addEventListener("input", e => { state.q = e.target.value; render(); });
-addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["bord", "tijdlijn", "boodschappen"].includes(v)) setView(v); });
+addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["bord", "tijdlijn", "boodschappen", "logboek"].includes(v)) setView(v); });
 $("s-open").addEventListener("change", render);
 $("s-copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(shoppingText() || "Niets meer te kopen."); toast("Lijst gekopieerd"); }
@@ -869,6 +1100,7 @@ function countdown() {
 // ---------- Start ----------
 function onData(list, fromCache) {
   cards = list;
+  if (state.view === "logboek") loadLog();
   if (store.shared) showStatus(cards.length || fromCache ? "" : "Het bord is nog leeg. Voeg je eerste klus toe.");
   render();
 }
@@ -888,6 +1120,9 @@ async function bootSupabase(cfg) {
     store = supaStore(sb); store.start(onData, showStatus);
     store.watchSettings(v => { settings = v; render(); });
     store.watchItems(v => { items = v; render(); });
+    store.watchPhotos(v => { photos = v; render(); if ($("pd").open) renderPhotos(); });
+    $("tab-logboek").hidden = false;
+    if (state.view === "logboek") loadLog();
   };
   $("logout").onclick = async () => { await sb.auth.signOut({ scope: "local" }); location.reload(); };
   $("login").onsubmit = async e => {
@@ -906,7 +1141,8 @@ async function bootSupabase(cfg) {
 async function boot() {
   countdown();
   const h = location.hash.slice(1);
-  setView(["tijdlijn", "boodschappen"].includes(h) ? h : "bord");
+  if (h === "logboek" && window.KLUS_SUPABASE) state.view = h;
+  setView(["tijdlijn", "boodschappen"].includes(h) || state.view === h ? h : "bord");
   if (window.KLUS_SUPABASE) return bootSupabase(window.KLUS_SUPABASE);
   store = localStore; localStore.watchItems(v => { items = v; }); localStore.watchSettings(v => { settings = v; }); localStore.start(list => { cards = list; render(); });
 }
