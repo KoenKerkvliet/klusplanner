@@ -1,0 +1,655 @@
+{
+// ---------- Instellingen ----------
+const STATUSES = [
+  { id: "todo", name: "Te doen", c: "var(--todo)" },
+  { id: "doing", name: "Bezig", c: "var(--doing)" },
+  { id: "wait", name: "Wacht op levering of vakman", c: "var(--wait)" },
+  { id: "done", name: "Klaar", c: "var(--done)" },
+];
+const KEYS = new Date(2027, 3, 1);   // 1 april 2027
+const MOVE = new Date(2027, 5, 1);   // 1 juni 2027
+// De tijdlijn loopt van de maandag van de vroegste klus (of de week voor de sleutels)
+// tot na de laatste klus (of de week na 1 juni). Wordt bij elke weergave opnieuw bepaald.
+let TL_START = new Date(2027, 2, 29);
+let TL_END = new Date(2027, 5, 7);
+const monday = d => addDays(d, -((d.getDay() + 6) % 7));
+const PHASES = { pre: "Vóór sleuteloverdracht", voor: "Vóór verhuizing", na: "Na verhuizing" };
+// Ruimtes van de nieuwe woning volgens de plattegronden.
+const WHOLE = "Hele huis";
+const ROOM_GROUPS = [
+  ["", [WHOLE]],
+  ["Kelder", ["Kelder", "Tussenhal kelder"]],
+  ["Begane grond", ["Hal", "Meterkast", "Toilet", "Tussenhal", "Woonkamer", "Eetkamer", "Keuken", "Bijkeuken (washok)", "Garage", "Overkapping"]],
+  ["Eerste verdieping", ["Overloop", "Slaapkamer 1 (3,9 × 3,8 m)", "Slaapkamer 2 (2,8 × 3,4 m)", "Slaapkamer 3 (3,9 × 4,6 m)", "Badkamer"]],
+  ["Zolder", ["Zolder – kinderkamer", "Zolder – berging"]],
+];
+const ALL_ROOMS = ROOM_GROUPS.flatMap(g => g[1]);
+// Oude kaarten hadden één tekstveld room; nieuwe hebben een lijst rooms.
+const roomsOf = c => Array.isArray(c.rooms) ? c.rooms : c.room ? [c.room] : [];
+const HOUSES = { nieuw: "Nieuwe woning", huidig: "Huidige woning" };
+const DAY = 86400000;
+const LS_KEY = "klusbord.v1";
+
+// ---------- Hulpjes ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const parse = s => { if (!s) return null; const [y, m, d] = String(s).split("-").map(Number); return y ? new Date(y, m - 1, d) : null; };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const days = (a, b) => Math.round((b - a) / DAY);
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const fmtD = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short" });
+const fmtE = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const uid = () => "k" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const statusOf = id => STATUSES.find(s => s.id === id) || STATUSES[0];
+const WHO = { zelf: "Zelf", deels: "Deels zelf", laten: "Laten doen", "": "Nog kiezen" };
+const num = v => (v === null || v === undefined || v === "" ? null : Number(v));
+// Kosten van een klus: materiaal, plus arbeid tenzij je het helemaal zelf doet.
+// Zonder uitsplitsing valt hij terug op het oude veld budget.
+function cost(c) {
+  const m = num(c.material), l = num(c.labor);
+  if (m === null && l === null) return num(c.budget) || 0;
+  return (m || 0) + (c.who === "zelf" ? 0 : l || 0);
+}
+const hasCost = c => num(c.material) !== null || num(c.labor) !== null || num(c.budget) !== null;
+let settings = {};
+const hoursPerWeek = () => num(settings.hoursPerWeek) ?? 20;
+const sumBy = (arr, f) => (Array.isArray(arr) ? arr : []).reduce((s, x) => s + (Number(f(x)) || 0), 0);
+const spentOf = c => sumBy(c.expenses, e => e.amount);
+const todayD = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
+// Bestel-waarschuwing: "late", "soon" (binnen 14 dagen) of "later"; null als er niets te bestellen valt.
+function orderState(c) {
+  const d = parse(c.orderBy);
+  if (!d || c.ordered || c.status === "done") return null;
+  const n = days(todayD(), d);
+  return { n, d, level: n < 0 ? "late" : n <= 14 ? "soon" : "later" };
+}
+const ownHours = c => (c.who === "zelf" || c.who === "deels") ? num(c.hours) || 0 : 0;
+const saving = c => (c.who === "zelf" ? num(c.labor) || 0 : 0);
+
+// ---------- Opslag ----------
+// Twee varianten met dezelfde vorm: lokaal (localStorage) of gedeeld (Claude artifact db).
+// Voor samenwerken via git/hosting kun je hier een derde variant toevoegen (bijv. Supabase).
+let cards = [];
+let store = null;
+
+const localStore = {
+  shared: false,
+  start(onData) {
+    let list = null;
+    try { list = JSON.parse(localStorage.getItem(LS_KEY)); } catch (e) {}
+    if (!Array.isArray(list)) list = (window.KLUS_SEED || []).map(c => ({ ...c }));
+    this.list = list; this.persist(); onData(list.map(c => ({ ...c })));
+    this.onData = onData;
+  },
+  persist() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.list)); } catch (e) {} },
+  watchSettings(cb) { let v = {}; try { v = JSON.parse(localStorage.getItem(LS_KEY + ".settings")) || {}; } catch (e) {} cb(v); },
+  async saveSettings(v) { try { localStorage.setItem(LS_KEY + ".settings", JSON.stringify(v)); } catch (e) {} },
+  async save(card) {
+    const i = this.list.findIndex(c => c.id === card.id);
+    if (i < 0) this.list.push({ ...card }); else this.list[i] = { ...card };
+    this.persist(); this.onData(this.list.map(c => ({ ...c })));
+  },
+  async remove(id) {
+    this.list = this.list.filter(c => c.id !== id);
+    this.persist(); this.onData(this.list.map(c => ({ ...c })));
+  },
+};
+
+function dbStore(db) {
+  return {
+    shared: true,
+    start(onData, onError) {
+      const timer = setTimeout(() => onError("Het laden duurt lang. Controleer je verbinding."), 10000);
+      db.collection("cards").onSnapshot(snap => {
+        clearTimeout(timer);
+        onData(snap.docs.map(d => ({ ...d.data(), id: d.id })), snap.metadata && snap.metadata.fromCache);
+      }, err => { clearTimeout(timer); onError("Kon de klussen niet laden."); console.error(err); });
+    },
+    async save(card) {
+      const { id, ...rest } = card;
+      await db.doc("cards/" + id).set(rest);
+    },
+    async remove(id) { await db.doc("cards/" + id).delete(); },
+    watchSettings(cb) { db.doc("settings/main").onSnapshot(snap => cb(snap.exists ? snap.data() : {}), console.error); },
+    async saveSettings(v) { await db.doc("settings/main").set(v); },
+  };
+}
+
+// Optimistisch bijwerken, dan opslaan.
+async function put(card, before) {
+  const i = cards.findIndex(c => c.id === card.id);
+  if (i < 0) cards.push(card); else cards[i] = card;
+  pushUndo(before ?? null, card);
+  render();
+  try { await store.save(card); } catch (e) { showStatus("Opslaan mislukt. Probeer het opnieuw."); console.error(e); }
+}
+async function drop(id) {
+  const before = cards.find(c => c.id === id);
+  if (!before) return;
+  cards = cards.filter(c => c.id !== id);
+  pushUndo(before, null);
+  render();
+  toast(`“${before.title}” verwijderd`);
+  try { await store.remove(id); } catch (e) { showStatus("Verwijderen mislukt."); console.error(e); }
+}
+
+// ---------- Ongedaan maken ----------
+const undoStack = [];
+function pushUndo(before, after) { undoStack.push({ before: before && { ...before }, after: after && { ...after } }); if (undoStack.length > 50) undoStack.shift(); $("undo").disabled = false; }
+async function undo() {
+  const u = undoStack.pop();
+  $("undo").disabled = !undoStack.length;
+  if (!u) return;
+  if (u.before) {
+    const i = cards.findIndex(c => c.id === u.before.id);
+    if (i < 0) cards.push(u.before); else cards[i] = u.before;
+    render(); await store.save(u.before).catch(console.error);
+  } else if (u.after) {
+    cards = cards.filter(c => c.id !== u.after.id);
+    render(); await store.remove(u.after.id).catch(console.error);
+  }
+  $("toast").hidden = true;
+}
+
+// ---------- Weergave ----------
+const state = { view: "bord", phase: "", room: "", who: "-", house: "", q: "" };
+function visible() {
+  const q = state.q.trim().toLowerCase();
+  return cards.filter(c =>
+    (!state.phase || c.phase === state.phase) &&
+    (!state.house || (c.house || "nieuw") === state.house) &&
+    (!state.room || roomsOf(c).includes(state.room) || roomsOf(c).includes(WHOLE)) &&
+    (state.who === "-" || (c.who || "") === state.who) &&
+    (!q || `${c.title} ${roomsOf(c).join(" ")} ${c.notes || ""}`.toLowerCase().includes(q)));
+}
+const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+// Bord: klussen met een startdatum op datum (eerstvolgende bovenaan), daarna de rest in eigen volgorde.
+const byDate = (a, b) => {
+  const da = a.start || "", db = b.start || "";
+  if (da && db) return da.localeCompare(db) || (a.end || "").localeCompare(b.end || "") || byOrder(a, b);
+  if (da || db) return da ? -1 : 1;
+  return byOrder(a, b);
+};
+
+function render() {
+  renderFigures();
+  renderRooms();
+  if (state.view === "bord") renderBoard();
+  else if (state.view === "tijdlijn") { renderTimeline(); renderLoad(); }
+  else renderShopping();
+}
+
+function renderFigures() {
+  const sum = list => list.reduce((s, c) => s + cost(c), 0);
+  const voor = cards.filter(c => c.phase === "voor");
+  const open = voor.filter(c => c.status !== "done");
+  const done = voor.length - open.length;
+  const unplanned = voor.filter(c => !c.start || !c.end).length;
+  const spent = cards.reduce((s, c) => s + spentOf(c), 0);
+  const os = cards.map(orderState).filter(Boolean);
+  const late = os.filter(o => o.level === "late").length, soon = os.filter(o => o.level === "soon").length;
+  const need = voor.filter(c => c.status !== "done").reduce((s, c) => s + ownHours(c), 0);
+  const avail = Math.round(hoursPerWeek() * days(KEYS, MOVE) / 7);
+  const figs = [
+    [fmtE.format(sum(voor)), "budget vóór verhuizing", ""],
+    [fmtE.format(spent), `uitgegeven van ${fmtE.format(sum(cards))} begroot`, spent > sum(cards) ? "bad" : ""],
+    [fmtE.format(cards.reduce((s, c) => s + saving(c), 0)), "bespaard door zelf te doen", ""],
+    [`${done} van ${voor.length}`, "klussen vóór verhuizing klaar", ""],
+    [late ? `${late} te laat` : `${soon}`, late ? `bestellen of aanvragen, ${soon} binnen 2 weken` : "bestellen of aanvragen binnen 2 weken", late ? "bad" : soon ? "warn" : ""],
+    [`${need} u`, `eigen uren vóór verhuizing, ${avail} u beschikbaar`, need > avail ? "bad" : ""],
+  ];
+  $("figures").innerHTML = figs.map(([v, l, k]) => `<div class="fig ${k}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
+}
+
+function renderRooms() {
+  const extra = [...new Set(cards.flatMap(roomsOf))].filter(r => !ALL_ROOMS.includes(r));
+  const sel = $("f-room"), cur = sel.value;
+  sel.innerHTML = `<option value="">Alle ruimtes</option>` +
+    ROOM_GROUPS.filter(g => g[0]).map(([g, rs]) => `<optgroup label="${esc(g)}">${rs.map(r => `<option>${esc(r)}</option>`).join("")}</optgroup>`).join("") +
+    (extra.length ? `<optgroup label="Overig">${extra.map(r => `<option>${esc(r)}</option>`).join("")}</optgroup>` : "");
+  sel.value = [...ALL_ROOMS, ...extra].includes(cur) ? cur : "";
+}
+
+function orderChip(c) {
+  const o = orderState(c);
+  if (!o) return c.orderBy && c.ordered ? `<span class="chip ok">besteld</span>` : "";
+  const t = o.level === "late" ? `bestellen: ${Math.abs(o.n)} d te laat` : `bestellen vóór ${fmtD.format(o.d)}`;
+  return `<span class="chip ord ${o.level}">${esc(t)}</span>`;
+}
+function roomChips(c) {
+  const rs = roomsOf(c);
+  return rs.slice(0, 2).map(r => `<span class="chip">${esc(r.replace(/ \(.*\)$/, ""))}</span>`).join("") + (rs.length > 2 ? `<span class="chip" title="${esc(rs.join(", "))}">+${rs.length - 2}</span>` : "");
+}
+function cardHTML(c) {
+  const s = statusOf(c.status), a = parse(c.start), b = parse(c.end);
+  const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
+  return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
+    <div class="t">${esc(c.title)}</div>
+    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${Array.isArray(c.links) && c.links.length ? `<span class="chip vid">${c.links.length} ${c.links.length === 1 ? "video" : "video's"}</span>` : ""}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}</div>
+  </article>`;
+}
+
+function renderBoard() {
+  const list = visible();
+  $("view-bord").innerHTML = STATUSES.map(s => {
+    const items = list.filter(c => (c.status || "todo") === s.id).sort(byDate);
+    return `<div class="col" data-status="${s.id}">
+      <h2><i style="background:${s.c}"></i>${esc(s.name)}<small>${items.length}</small></h2>
+      <div class="list">${items.map(cardHTML).join("")}</div>
+      <button class="addcol" data-add="${s.id}">+ Klus toevoegen</button>
+    </div>`;
+  }).join("");
+}
+
+function renderTimeline() {
+  const list = visible();
+  const planned = list.filter(c => parse(c.start) && parse(c.end)).sort((a, b) => parse(a.start) - parse(b.start) || byOrder(a, b));
+  const unplanned = list.filter(c => !(parse(c.start) && parse(c.end))).sort(byOrder);
+  const starts = planned.map(c => parse(c.start)), ends = planned.map(c => parse(c.end));
+  TL_START = monday(new Date(Math.min(addDays(KEYS, -3), ...starts)));
+  TL_END = addDays(monday(new Date(Math.max(MOVE, ...ends))), 7);
+  const total = days(TL_START, TL_END);
+  const pct = d => (days(TL_START, d) / total) * 100;
+  let weeks = "", grid = "";
+  const every = total / 7 > 12 ? 2 : 1;
+  for (let d = TL_START, i = 0; d < TL_END; d = addDays(d, 7), i++) {
+    weeks += `<span class="wk" style="left:${pct(d)}%">${i % every ? "" : esc(fmtD.format(d))}</span>`;
+    grid += `<i style="left:${pct(d)}%"></i>`;
+  }
+  const ms = [[KEYS, "Sleutels", ""], [MOVE, "Huis weg", " end"]].map(([d, l, e]) => `<div class="ms${e}" style="left:${pct(d)}%"><span>${l}</span></div>`).join("");
+  let rows = `<div class="nm hd"></div><div class="lane hd">${weeks}${ms}</div>`;
+  for (const c of planned) {
+    const a = parse(c.start), b = parse(c.end), s = statusOf(c.status);
+    const left = pct(a), width = Math.max(((days(a, b) + 1) / total) * 100, 0.8);
+    const out = b < TL_START || a >= TL_END ? " out" : "";
+    rows += `<div class="nm"><button data-edit="${esc(c.id)}" title="${esc(c.title)}">${esc(c.title)}</button></div>
+      <div class="lane"><div class="grid">${grid}</div><div class="ms" style="left:${pct(KEYS)}%"></div><div class="ms" style="left:${pct(MOVE)}%"></div>
+      <div class="bar-t${out}" data-id="${esc(c.id)}" style="left:${left}%;width:${width}%;--c:${s.c}" title="${esc(c.title)}: ${esc(fmtD.format(a))} – ${esc(fmtD.format(b))}"><span class="rs"></span></div><span class="bar-l" style="left:${left + width}%">${esc(+a === +b ? fmtD.format(a) : `${fmtD.format(a)} – ${fmtD.format(b)}`)}</span></div>`;
+  }
+  $("tl").innerHTML = `<div class="tl">${rows}</div>`;
+  $("unplanned").innerHTML = unplanned.map(cardHTML).join("") || `<p class="hint">Alles is ingepland.</p>`;
+  $("unplanned-n").textContent = `(${unplanned.length})`;
+}
+
+function renderShopping() {
+  const onlyOpen = $("s-open").checked;
+  const rows = [];
+  for (const c of visible()) (c.materials || []).forEach((m, i) => { if (!onlyOpen || !m.bought) rows.push({ c, m, i }); });
+  const groups = {};
+  for (const r of rows) (groups[r.m.shop || "Winkel onbekend"] ||= []).push(r);
+  const total = sumBy(rows.filter(r => !r.m.bought), r => (num(r.m.qty) || 0) * (num(r.m.price) || 0));
+  $("s-total").textContent = rows.length ? `Nog te kopen: ${fmtE.format(total)}` : "";
+  $("shoplist").innerHTML = Object.keys(groups).sort((a, b) => a.localeCompare(b, "nl")).map(g => `<h3 class="sg">${esc(g)}</h3>
+    <table class="shop stack"><thead><tr><th></th><th>Wat</th><th>Art.nr.</th><th>Aantal</th><th>Prijs</th><th>Klus</th></tr></thead><tbody>
+    ${groups[g].map(({ c, m, i }) => `<tr class="${m.bought ? "bought" : ""}">
+      <td><input type="checkbox" class="s-buy" data-id="${esc(c.id)}" data-i="${i}" ${m.bought ? "checked" : ""} aria-label="Gekocht"></td>
+      <td>${esc(m.name)}</td><td>${esc(m.artnr || "")}</td><td>${esc(m.qty ?? "")}</td>
+      <td>${num(m.price) ? esc(fmtE.format(num(m.price) * (num(m.qty) || 1))) : ""}</td>
+      <td><button class="linkish" data-edit="${esc(c.id)}">${esc(c.title)}</button></td></tr>`).join("")}
+    </tbody></table>`).join("") || `<p class="hint">Nog geen materialen. Open een klus en voeg ze toe onder "Materialen en gereedschap".</p>`;
+}
+document.addEventListener("change", e => {
+  const b = e.target.closest(".s-buy");
+  if (!b) return;
+  const before = cards.find(c => c.id === b.dataset.id);
+  if (!before) return;
+  const materials = (before.materials || []).map((m, i) => i === Number(b.dataset.i) ? { ...m, bought: b.checked } : m);
+  put({ ...before, materials }, before);
+});
+function shoppingText() {
+  const lines = [];
+  for (const c of visible()) for (const m of c.materials || []) if (!m.bought) lines.push(`- ${m.qty ? m.qty + "× " : ""}${m.name}${m.artnr ? " (art. " + m.artnr + ")" : ""}${m.shop ? ", " + m.shop : ""} [${c.title}]`);
+  return lines.join("\n");
+}
+
+function renderLoad() {
+  // Eigen uren van zelf- en deels-zelfklussen, gelijk verdeeld over de dagen van de klus.
+  const per = new Map();
+  const start = monday(KEYS), end = addDays(monday(MOVE), 7);
+  for (let d = start; d < end; d = addDays(d, 7)) per.set(+d, 0);
+  for (const c of visible()) {
+    const h = ownHours(c), a = parse(c.start), b = parse(c.end);
+    if (!h || !a || !b || c.status === "done") continue;
+    const n = days(a, b) + 1;
+    for (let d = a; d <= b; d = addDays(d, 1)) { const w = +monday(d); if (per.has(w)) per.set(w, per.get(w) + h / n); }
+  }
+  const cap = hoursPerWeek();
+  const max = Math.max(cap * 1.5, ...per.values()) || 1;
+  $("load").innerHTML = [...per].map(([w, h]) => `<div class="lw"><span class="lwl">${esc(fmtD.format(new Date(w)))}</span>
+    <div class="lwb"><i style="width:${(h / max) * 100}%" class="${h > cap ? "over" : ""}"></i><b style="left:${(cap / max) * 100}%"></b></div>
+    <span class="lwv ${h > cap ? "over" : ""}">${Math.round(h)} u</span></div>`).join("");
+  if (document.activeElement !== $("s-hpw")) $("s-hpw").value = cap;
+}
+
+function setView(v) {
+  state.view = v;
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.view === v));
+  $("view-bord").hidden = v !== "bord";
+  $("view-tijdlijn").hidden = v !== "tijdlijn";
+  $("view-boodschappen").hidden = v !== "boodschappen";
+  if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+  render();
+}
+
+// ---------- Bewerken ----------
+let editing = null;
+function openEditor(card, preset = {}) {
+  editing = card ? { ...card } : { id: uid(), title: "", rooms: [], phase: "voor", house: "nieuw", status: "todo", start: null, end: null, who: "", material: null, labor: null, notes: "", ...preset, isNew: true };
+  $("dlg-title").textContent = card ? "Klus bewerken" : "Nieuwe klus";
+  $("e-title").value = editing.title || "";
+  $("e-status").innerHTML = STATUSES.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  $("e-status").value = editing.status || "todo";
+  $("e-phase").value = editing.phase || "voor";
+  $("e-house").value = editing.house || "nieuw";
+  renderRoomPicker(roomsOf(editing));
+  renderLinks(Array.isArray(editing.links) ? editing.links : []);
+  $("e-orderby").value = editing.orderBy || "";
+  $("e-ordered").checked = !!editing.ordered;
+  $("e-hours").value = editing.hours ?? "";
+  $("e-helpers").value = (editing.helpers || []).join(", ");
+  matEd.render(editing.materials || []);
+  expEd.render(editing.expenses || []);
+  syncExtra();
+  $("e-who").value = editing.who || "";
+  // Oude kaarten zonder uitsplitsing: zet het oude budget bij arbeid zodat er niets verdwijnt.
+  const legacy = num(editing.material) === null && num(editing.labor) === null;
+  $("e-material").value = legacy ? "" : editing.material ?? "";
+  $("e-labor").value = legacy ? editing.budget ?? "" : editing.labor ?? "";
+  syncWho();
+  $("e-start").value = editing.start || "";
+  $("e-end").value = editing.end || "";
+  $("e-notes").value = editing.notes || "";
+  $("e-del").hidden = !card;
+  document.documentElement.classList.add("modal");
+  $("dlg").showModal();
+  if (!card) $("e-title").focus(); else $("dlg").scrollTop = 0;
+}
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  if (!editing) return;
+  const before = editing.isNew ? null : cards.find(c => c.id === editing.id);
+  let start = $("e-start").value || null, end = $("e-end").value || null;
+  if (start && !end) end = start;
+  if (end && !start) start = end;
+  if (start && end && end < start) [start, end] = [end, start];
+  const status = $("e-status").value;
+  const card = {
+    id: editing.id, title: $("e-title").value.trim() || "Naamloze klus", rooms: pickedRooms(), room: pickedRooms().join(", "), links: readLinks(),
+    orderBy: $("e-orderby").value || null, ordered: $("e-ordered").checked,
+    hours: $("e-hours").value === "" ? null : Math.max(0, Number($("e-hours").value)),
+    helpers: $("e-helpers").value.split(",").map(x => x.trim()).filter(Boolean),
+    materials: matEd.read(), expenses: expEd.read(),
+    phase: $("e-phase").value, house: $("e-house").value, status, start, end,
+    who: $("e-who").value,
+    material: $("e-material").value === "" ? null : Math.max(0, Number($("e-material").value)),
+    labor: $("e-labor").value === "" ? null : Math.max(0, Number($("e-labor").value)),
+    notes: $("e-notes").value.trim(),
+    order: before && before.status === status ? before.order : nextOrder(status),
+  };
+  card.budget = cost(card);
+  $("dlg").close(); editing = null;
+  put(card, before);
+});
+// Videolinks (tutorials): meerdere per klus. Alleen https-links worden klikbaar.
+const safeUrl = u => /^https:\/\/[^\s]+$/i.test(String(u || "").trim()) ? String(u).trim() : null;
+const linkLabel = l => l.title || (safeUrl(l.url) ? new URL(safeUrl(l.url)).hostname.replace(/^www\./, "") : l.url);
+function linkRow(l = { url: "", title: "" }) {
+  const row = document.createElement("div");
+  row.className = "lrow";
+  row.innerHTML = `<input class="l-url" type="url" inputmode="url" placeholder="https://www.youtube.com/..." aria-label="Link">
+    <input class="l-title" placeholder="Omschrijving (optioneel)" aria-label="Omschrijving" maxlength="100">
+    <a class="l-open" target="_blank" rel="noopener noreferrer">Openen</a>
+    <button type="button" class="l-del" aria-label="Link verwijderen">×</button>`;
+  row.querySelector(".l-url").value = l.url || "";
+  row.querySelector(".l-title").value = l.title || "";
+  const sync = () => { const u = safeUrl(row.querySelector(".l-url").value); const a = row.querySelector(".l-open"); if (u) { a.href = u; a.hidden = false; } else { a.removeAttribute("href"); a.hidden = true; } };
+  row.querySelector(".l-url").addEventListener("input", sync);
+  row.querySelector(".l-del").addEventListener("click", () => row.remove());
+  sync();
+  return row;
+}
+// Eenvoudige rij-editor voor lijsten (materialen, bonnetjes).
+function rowEditor(boxId, addId, fields, onChange) {
+  const box = $(boxId);
+  const row = (item = {}) => {
+    const r = document.createElement("div");
+    r.className = "erow";
+    r.style.gridTemplateColumns = fields.map(f => f.w).join(" ") + " 44px";
+    for (const f of fields) {
+      const i = document.createElement("input");
+      i.dataset.k = f.k; i.placeholder = f.ph; i.setAttribute("aria-label", f.ph);
+      if (f.type) { i.type = f.type; if (f.type === "number") { i.min = "0"; i.step = "any"; i.inputMode = "decimal"; } }
+      if (f.type === "checkbox") i.checked = !!item[f.k]; else i.value = item[f.k] ?? "";
+      i.addEventListener("input", onChange);
+      r.appendChild(i);
+    }
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "l-del"; del.textContent = "×"; del.setAttribute("aria-label", "Regel verwijderen");
+    del.addEventListener("click", () => { r.remove(); onChange(); });
+    r.appendChild(del);
+    return r;
+  };
+  $(addId).addEventListener("click", () => { const r = row(); box.appendChild(r); r.querySelector("input").focus(); onChange(); });
+  return {
+    render(items) { box.replaceChildren(...items.map(row)); },
+    read() {
+      return [...box.querySelectorAll(".erow")].map(r => {
+        const o = {};
+        for (const i of r.querySelectorAll("input")) {
+          const f = fields.find(x => x.k === i.dataset.k);
+          o[i.dataset.k] = f.type === "checkbox" ? i.checked : f.type === "number" ? (i.value === "" ? null : Number(i.value)) : i.value.trim();
+        }
+        return o;
+      }).filter(o => o[fields[0].k] !== "" || o[fields[1].k]);
+    },
+  };
+}
+const matEd = rowEditor("e-mats", "e-addmat", [
+  { k: "name", ph: "Materiaal of gereedschap", w: "minmax(0,2fr)" },
+  { k: "artnr", ph: "Art.nr.", w: "minmax(0,1fr)" },
+  { k: "qty", ph: "Aantal", type: "number", w: "64px" },
+  { k: "price", ph: "€/st", type: "number", w: "72px" },
+  { k: "shop", ph: "Winkel", w: "minmax(0,1fr)" },
+], () => syncExtra());
+const expEd = rowEditor("e-exps", "e-addexp", [
+  { k: "desc", ph: "Omschrijving bon", w: "minmax(0,2fr)" },
+  { k: "amount", ph: "€", type: "number", w: "90px" },
+  { k: "date", ph: "Datum", type: "date", w: "minmax(0,1fr)" },
+], () => syncExtra());
+function syncExtra() {
+  const mats = matEd.read(), exps = expEd.read();
+  const mt = sumBy(mats, m => (num(m.qty) || 0) * (num(m.price) || 0));
+  $("e-mattotal").textContent = mt ? `Materialenlijst: ${fmtE.format(mt)}` : "";
+  const sp = sumBy(exps, e => e.amount);
+  const c = { who: $("e-who").value, material: $("e-material").value, labor: $("e-labor").value };
+  $("e-spent").textContent = sp ? `Uitgegeven: ${fmtE.format(sp)} van ${fmtE.format(cost(c))} begroot` + (sp > cost(c) ? " (overschreden)" : "") : "";
+}
+
+function renderLinks(links) { const box = $("e-links"); box.replaceChildren(...links.map(linkRow)); }
+const readLinks = () => [...$("e-links").querySelectorAll(".lrow")].map(r => ({ url: r.querySelector(".l-url").value.trim(), title: r.querySelector(".l-title").value.trim() })).filter(l => l.url);
+$("e-addlink").addEventListener("click", () => { const r = linkRow(); $("e-links").appendChild(r); r.querySelector(".l-url").focus(); });
+
+function renderRoomPicker(sel) {
+  const extra = sel.filter(r => !ALL_ROOMS.includes(r));
+  const groups = extra.length ? [...ROOM_GROUPS, ["Overig", extra]] : ROOM_GROUPS;
+  $("e-rooms").innerHTML = groups.map(([g, rs]) => `${g ? `<div class="rg">${esc(g)}</div>` : ""}<div class="rp">${rs.map(r =>
+    `<label class="pick"><input type="checkbox" value="${esc(r)}"${sel.includes(r) ? " checked" : ""}><span>${esc(r)}</span></label>`).join("")}</div>`).join("");
+}
+const pickedRooms = () => [...$("e-rooms").querySelectorAll("input:checked")].map(i => i.value);
+// Hele huis sluit de losse ruimtes uit, en andersom.
+$("e-rooms").addEventListener("change", e => {
+  if (!e.target.checked) return;
+  for (const i of $("e-rooms").querySelectorAll("input:checked"))
+    if (i !== e.target && (i.value === WHOLE) !== (e.target.value === WHOLE)) i.checked = false;
+});
+function syncWho() {
+  const who = $("e-who").value;
+  $("e-labor-l").firstChild.textContent = who === "deels" ? "Arbeid uitbesteed deel (€)" : "Arbeid vakman (€)";
+  const c = { who, material: $("e-material").value, labor: $("e-labor").value };
+  $("e-total").textContent = `Begroot: ${fmtE.format(cost(c))}` + (who === "zelf" && num(c.labor) ? ` (je bespaart ${fmtE.format(num(c.labor))} arbeid)` : "") + (!who ? " (uitgaande van laten doen)" : "");
+}
+for (const id of ["e-who", "e-material", "e-labor"]) $(id).addEventListener("input", () => { syncWho(); syncExtra(); });
+$("dlg").addEventListener("close", () => document.documentElement.classList.remove("modal"));
+$("e-cancel").addEventListener("click", () => { $("dlg").close(); editing = null; });
+$("e-del").addEventListener("click", () => { const id = editing && editing.id; $("dlg").close(); editing = null; if (id) drop(id); });
+const nextOrder = status => Math.max(0, ...cards.filter(c => c.status === status).map(c => c.order || 0)) + 1000;
+
+// ---------- Slepen op het bord ----------
+let drag = null;
+document.addEventListener("pointerdown", e => {
+  const card = e.target.closest(".board .card");
+  if (!card || e.button !== 0) return;
+  drag = { el: card, id: card.dataset.id, x: e.clientX, y: e.clientY, moving: false };
+});
+document.addEventListener("pointermove", e => {
+  if (!drag || drag.type === "bar") return;
+  if (!drag.moving) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.moving = true;
+    const r = drag.el.getBoundingClientRect();
+    drag.dx = e.clientX - r.left; drag.dy = e.clientY - r.top;
+    drag.ghost = drag.el.cloneNode(true);
+    drag.ghost.classList.add("ghostcard");
+    drag.ghost.style.width = r.width + "px";
+    document.body.appendChild(drag.ghost);
+    drag.ph = document.createElement("div");
+    drag.ph.className = "ph"; drag.ph.style.height = r.height + "px";
+    drag.el.replaceWith(drag.ph);
+  }
+  drag.ghost.style.left = e.clientX - drag.dx + "px";
+  drag.ghost.style.top = e.clientY - drag.dy + "px";
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const col = under && under.closest(".col");
+  if (!col) return;
+  const listEl = col.querySelector(".list");
+  const after = [...listEl.querySelectorAll(".card")].find(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+  if (after) listEl.insertBefore(drag.ph, after); else listEl.appendChild(drag.ph);
+  // automatisch zijwaarts scrollen op smalle schermen
+  const board = $("view-bord"), br = board.getBoundingClientRect();
+  if (e.clientX > br.right - 40) board.scrollLeft += 12; else if (e.clientX < br.left + 40) board.scrollLeft -= 12;
+});
+document.addEventListener("pointerup", e => {
+  if (!drag || drag.type === "bar") return;
+  const d = drag; drag = null;
+  if (!d.moving) { const c = cards.find(x => x.id === d.id); if (c) openEditor(c); return; }
+  d.ghost.remove();
+  const col = d.ph.closest(".col");
+  if (!col) { render(); return; }
+  const status = col.dataset.status;
+  const prev = d.ph.previousElementSibling, next = d.ph.nextElementSibling;
+  const o = el => { const c = el && el.classList.contains("card") && cards.find(x => x.id === el.dataset.id); return c ? c.order || 0 : null; };
+  const po = o(prev), no = o(next);
+  const order = po != null && no != null ? (po + no) / 2 : po != null ? po + 1000 : no != null ? no - 1000 : 1000;
+  const before = cards.find(x => x.id === d.id);
+  if (!before) { render(); return; }
+  if (before.status === status && before.order === order) { render(); return; }
+  put({ ...before, status, order }, before);
+  if (before.status !== status) toast(`“${before.title}” naar ${statusOf(status).name}`);
+});
+document.addEventListener("pointercancel", () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; render(); });
+
+// Toetsenbord: Enter opent een kaart.
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "z" && !$("dlg").open && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); return; }
+  const card = e.target.closest && e.target.closest(".card");
+  if (card && e.key === "Enter") { const c = cards.find(x => x.id === card.dataset.id); if (c) openEditor(c); }
+});
+
+// ---------- Slepen in de tijdlijn ----------
+document.addEventListener("pointerdown", e => {
+  const bar = e.target.closest(".bar-t");
+  if (!bar || e.button !== 0) return;
+  const c = cards.find(x => x.id === bar.dataset.id);
+  if (!c) return;
+  e.preventDefault();
+  const lane = bar.parentElement;
+  drag = { type: "bar", bar, c, resize: e.target.classList.contains("rs"), x: e.clientX, w: lane.getBoundingClientRect().width, moved: 0 };
+  bar.setPointerCapture(e.pointerId);
+});
+document.addEventListener("pointermove", e => {
+  if (!drag || drag.type !== "bar") return;
+  const total = days(TL_START, TL_END);
+  const n = Math.round(((e.clientX - drag.x) / drag.w) * total);
+  if (n === drag.moved) return;
+  drag.moved = n;
+  const a = parse(drag.c.start), b = parse(drag.c.end);
+  const na = drag.resize ? a : addDays(a, n);
+  const nb = drag.resize ? (addDays(b, n) < a ? a : addDays(b, n)) : addDays(b, n);
+  drag.bar.style.left = (days(TL_START, na) / total) * 100 + "%";
+  drag.bar.style.width = Math.max(((days(na, nb) + 1) / total) * 100, 0.8) + "%";
+  drag.bar.title = `${fmtD.format(na)} – ${fmtD.format(nb)}`;
+  const lbl = drag.bar.nextElementSibling;
+  if (lbl) { lbl.style.left = drag.bar.style.left.replace("%", "") * 1 + parseFloat(drag.bar.style.width) + "%"; lbl.textContent = +na === +nb ? fmtD.format(na) : `${fmtD.format(na)} – ${fmtD.format(nb)}`; }
+  drag.next = { start: iso(na), end: iso(nb) };
+});
+document.addEventListener("pointerup", () => {
+  if (!drag || drag.type !== "bar") return;
+  const d = drag; drag = null;
+  if (!d.next || (d.next.start === d.c.start && d.next.end === d.c.end)) { if (!d.moved) openEditor(d.c); return; }
+  put({ ...d.c, ...d.next }, d.c);
+  toast(`“${d.c.title}”: ${fmtD.format(parse(d.next.start))} – ${fmtD.format(parse(d.next.end))}`);
+});
+
+// ---------- Overige knoppen ----------
+document.addEventListener("click", e => {
+  const add = e.target.closest("[data-add]");
+  if (add) openEditor(null, { status: add.dataset.add });
+  const ed = e.target.closest("[data-edit]");
+  if (ed) { const c = cards.find(x => x.id === ed.dataset.edit); if (c) openEditor(c); }
+  const un = e.target.closest(".unplanned .card");
+  if (un) { const c = cards.find(x => x.id === un.dataset.id); if (c) openEditor(c); }
+});
+$("add").addEventListener("click", () => openEditor(null));
+$("undo").addEventListener("click", undo);
+$("toast-undo").addEventListener("click", undo);
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => setView(b.dataset.view));
+$("f-phase").addEventListener("change", e => { state.phase = e.target.value; render(); });
+$("f-house").addEventListener("change", e => { state.house = e.target.value; render(); });
+$("f-room").addEventListener("change", e => { state.room = e.target.value; render(); });
+$("f-who").addEventListener("change", e => { state.who = e.target.value; render(); });
+$("f-q").addEventListener("input", e => { state.q = e.target.value; render(); });
+addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["bord", "tijdlijn", "boodschappen"].includes(v)) setView(v); });
+$("s-open").addEventListener("change", render);
+$("s-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(shoppingText() || "Niets meer te kopen."); toast("Lijst gekopieerd"); }
+  catch (e) { toast("Kopiëren lukte niet"); }
+});
+$("s-hpw").addEventListener("change", e => {
+  const v = Math.max(0, Number(e.target.value) || 0);
+  settings = { ...settings, hoursPerWeek: v }; render();
+  store.saveSettings(settings).catch(console.error);
+});
+
+let toastTimer;
+function toast(msg) {
+  $("toast-msg").textContent = msg; $("toast").hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000);
+}
+function showStatus(msg) { const s = $("status"); s.textContent = msg; s.hidden = !msg; }
+
+function countdown() {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const k = days(today, KEYS), m = days(today, MOVE);
+  $("countdown").textContent = k > 0 ? `nog ${k} dagen tot de sleutels` : m > 0 ? `nog ${m} dagen tot 1 juni` : "verhuisd";
+}
+
+// ---------- Start ----------
+function onData(list, fromCache) {
+  cards = list;
+  if (store.shared) showStatus(cards.length || fromCache ? "" : "Het bord is nog leeg. Voeg je eerste klus toe.");
+  render();
+}
+async function boot() {
+  countdown();
+  const h = location.hash.slice(1);
+  setView(["tijdlijn", "boodschappen"].includes(h) ? h : "bord");
+  if (window.claude && typeof window.claude.use === "function") {
+    showStatus("Klussen laden…");
+    const db = await window.claude.use("db").catch(() => null);
+    if (db) { store = dbStore(db); store.start(onData, showStatus); store.watchSettings(v => { settings = v || {}; render(); }); return; }
+    showStatus("Gedeelde opslag is niet beschikbaar. Wijzigingen worden alleen in deze browser bewaard.");
+  }
+  store = localStore; localStore.watchSettings(v => { settings = v; }); localStore.start(list => { cards = list; render(); });
+}
+boot();
+}

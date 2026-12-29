@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Klusbord nieuwe woning</title>
+<meta name="claude:search" content="Een klusbord in de stijl van Trello voor het verbouwen van een huis. Klussen staan als kaarten in kolommen per status en je sleept ze van Te doen naar Klaar. Een tijdlijnweergave toont de planning als balken die je kunt verschuiven. Per klus kies je of je het zelf doet, deels zelf of laat doen, met budget voor materiaal en arbeid, uitgaven, een boodschappenlijst, besteldata en werkdruk per week.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="head-row">
+      <div>
+        <h1>Klusbord nieuwe woning</h1>
+        <p class="sub">sleutels 1 april 2027 · eigen huis weg 1 juni 2027 · <span id="countdown"></span></p>
+      </div>
+      <div class="actions">
+        <button id="undo" class="ghost" disabled title="Ongedaan maken (Ctrl+Z)">Ongedaan maken</button>
+        <button id="add" class="primary">+ Nieuwe klus</button>
+      </div>
+    </div>
+    <div class="figures" id="figures"></div>
+    <div class="bar">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-bord" data-view="bord">Bord</button>
+        <button role="tab" id="tab-tijdlijn" data-view="tijdlijn">Tijdlijn</button>
+        <button role="tab" id="tab-boodschappen" data-view="boodschappen">Boodschappen</button>
+      </div>
+      <div class="filters">
+        <select id="f-phase" aria-label="Fase">
+          <option value="">Alle fases</option>
+          <option value="pre">Vóór sleuteloverdracht</option>
+          <option value="voor">Vóór verhuizing</option>
+          <option value="na">Na verhuizing</option>
+        </select>
+        <select id="f-house" aria-label="Woning"><option value="">Beide woningen</option><option value="nieuw">Nieuwe woning</option><option value="huidig">Huidige woning</option></select>
+        <select id="f-room" aria-label="Ruimte"><option value="">Alle ruimtes</option></select>
+        <select id="f-who" aria-label="Uitvoering"><option value="-">Iedereen</option><option value="zelf">Zelf</option><option value="deels">Deels zelf</option><option value="laten">Laten doen</option><option value="">Nog kiezen</option></select>
+        <input id="f-q" type="search" placeholder="Zoeken" aria-label="Zoeken">
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <p id="status" class="status" hidden></p>
+  <section id="view-bord" class="board" aria-label="Bord"></section>
+  <section id="view-tijdlijn" class="timeline" aria-label="Tijdlijn" hidden>
+    <p class="hint">Sleep een balk om een klus te verplaatsen, of sleep het rechteruiteinde om de duur te veranderen. Klik op een naam om te bewerken.</p>
+    <div id="tl"></div>
+    <h3 class="unplanned-h">Werkdruk per week</h3>
+    <p class="hint">Je eigen uren van klussen die je zelf of deels zelf doet, verdeeld over de dagen van de klus. De lijn is wat je per week beschikbaar hebt.
+      <label class="hpw">Beschikbaar per week <input id="s-hpw" type="number" min="0" step="1" inputmode="numeric"> uur</label></p>
+    <div id="load" class="load"></div>
+    <h3 class="unplanned-h">Nog niet ingepland <span id="unplanned-n"></span></h3>
+    <p class="hint">Geef deze klussen een start- en einddatum, dan verschijnen ze in de tijdlijn.</p>
+    <div id="unplanned" class="unplanned"></div>
+  </section>
+  <section id="view-boodschappen" class="shopping" aria-label="Boodschappen" hidden>
+    <div class="shop-bar">
+      <label class="chk"><input type="checkbox" id="s-open" checked> Alleen nog te kopen</label>
+      <span id="s-total" class="total"></span>
+      <span class="grow"></span>
+      <button id="s-copy" class="ghost">Kopieer lijst</button>
+    </div>
+    <div id="shoplist"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <h2 id="dlg-title">Klus</h2>
+    <label>Klus<input id="e-title" required maxlength="140"></label>
+    <div class="grid2">
+      <label>Status<select id="e-status"></select></label>
+      <label>Woning<select id="e-house"><option value="nieuw">Nieuwe woning</option><option value="huidig">Huidige woning</option></select></label>
+      <label>Fase<select id="e-phase"><option value="pre">Vóór sleuteloverdracht</option><option value="voor">Vóór verhuizing</option><option value="na">Na verhuizing</option></select></label>
+      <label>Uitvoering<select id="e-who"><option value="">Nog kiezen</option><option value="zelf">Zelf doen</option><option value="deels">Deels zelf</option><option value="laten">Laten doen</option></select></label>
+      <label>Materiaal, ruim begroot (€)<input id="e-material" type="number" min="0" step="50" inputmode="numeric"></label>
+      <label id="e-labor-l">Arbeid vakman (€)<input id="e-labor" type="number" min="0" step="50" inputmode="numeric"></label>
+      <label>Start<input id="e-start" type="date"></label>
+      <label>Eind<input id="e-end" type="date"></label>
+    </div>
+    <fieldset class="rooms"><legend>Bestellen of aanvragen</legend>
+      <div class="grid2">
+        <label>Uiterlijk bestellen of aanvragen<input id="e-orderby" type="date"></label>
+        <label class="chk inl"><input type="checkbox" id="e-ordered"> Besteld of aangevraagd</label>
+      </div>
+    </fieldset>
+    <fieldset class="rooms"><legend>Uren en helpers</legend>
+      <div class="grid2">
+        <label>Eigen uren (schatting)<input id="e-hours" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label>Helpers (komma ertussen)<input id="e-helpers" maxlength="200" placeholder="bijv. Jan, Piet"></label>
+      </div>
+    </fieldset>
+    <fieldset class="rooms"><legend>Ruimtes (meerdere mogelijk)</legend><div id="e-rooms"></div></fieldset>
+    <fieldset class="rooms"><legend>Videolinks en tutorials</legend><div id="e-links"></div><button type="button" id="e-addlink" class="addcol">+ Link toevoegen</button></fieldset>
+    <p id="e-total" class="total"></p>
+    <fieldset class="rooms"><legend>Materialen en gereedschap</legend><div id="e-mats"></div><button type="button" id="e-addmat" class="addcol">+ Materiaal toevoegen</button><p id="e-mattotal" class="hint"></p></fieldset>
+    <fieldset class="rooms"><legend>Uitgegeven (bonnetjes)</legend><div id="e-exps"></div><button type="button" id="e-addexp" class="addcol">+ Bon toevoegen</button><p id="e-spent" class="total"></p></fieldset>
+    <label>Notities<textarea id="e-notes" rows="4" maxlength="2000"></textarea></label>
+    <div class="dlg-actions">
+      <button type="button" id="e-del" class="danger">Verwijderen</button>
+      <span class="grow"></span>
+      <button type="button" id="e-cancel" class="ghost">Annuleren</button>
+      <button type="submit" class="primary">Opslaan</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" hidden><span id="toast-msg"></span><button id="toast-undo" class="link">Ongedaan maken</button></div>
+
+<script src="seed.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
