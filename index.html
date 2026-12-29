@@ -107,6 +107,7 @@
         <label>Helpers (komma ertussen)<input id="e-helpers" maxlength="200" placeholder="bijv. Jan, Piet"></label>
       </div>
     </fieldset>
+    <fieldset class="rooms"><legend>Subtaken</legend><div id="e-subs"></div><button type="button" id="e-addsub" class="addcol">+ Subtaak toevoegen</button></fieldset>
     <fieldset class="rooms"><legend>Ruimtes (meerdere mogelijk)</legend><div id="e-rooms"></div></fieldset>
     <fieldset class="rooms"><legend>Videolinks en tutorials</legend><div id="e-links"></div><button type="button" id="e-addlink" class="addcol">+ Link toevoegen</button></fieldset>
     <p id="e-total" class="total"></p>
@@ -121,6 +122,14 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="vid" aria-labelledby="v-title">
+  <div class="v-head"><h2 id="v-title"></h2><button type="button" id="v-close" class="l-del" aria-label="Video sluiten">×</button></div>
+  <div id="v-frame"></div>
+  <div class="v-foot"><div id="v-list"></div><a id="v-ext" target="_blank" rel="noopener noreferrer">Openen in nieuw tabblad</a></div>
+</dialog>
+
+<div id="tip" role="tooltip" hidden></div>
 
 <div id="toast" class="toast" hidden><span id="toast-msg"></span><button id="toast-undo" class="link">Ongedaan maken</button></div>
 

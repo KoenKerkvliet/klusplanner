@@ -5,6 +5,7 @@ Een klusbord in Trello-stijl voor de verbouwing van de nieuwe woning (sleutels 1
 - **Bord**: kolommen Te doen, Bezig, Wacht op levering of vakman, Klaar. Sleep kaarten tussen en binnen de kolommen.
 - **Tijdlijn**: 29 maart tot 6 juni 2027, met lijnen bij de sleuteloverdracht en 1 juni. Sleep een balk om een klus te verschuiven, of het rechteruiteinde om de duur te veranderen.
 - Klussen toevoegen, bewerken en verwijderen, met ruimte, fase (vóór of na de verhuizing), budget, start, eind en notities.
+- Subtaken met voortgang, af te vinken op de kaart. Notities lees je via het icoon op de kaart. Video's van YouTube en Vimeo speel je af binnen het bord.
 - Filteren op fase en ruimte, zoeken, en ongedaan maken (Ctrl+Z).
 
 Geen build-stap: gewone HTML, CSS en JavaScript.

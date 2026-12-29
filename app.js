@@ -204,6 +204,7 @@ const byDate = (a, b) => {
 };
 
 function render() {
+  hideTip();
   renderFigures();
   renderRooms();
   if (state.view === "bord") renderBoard();
@@ -252,12 +253,29 @@ function roomChips(c) {
   const rs = roomsOf(c);
   return rs.slice(0, 2).map(r => `<span class="chip">${esc(r.replace(/ \(.*\)$/, ""))}</span>`).join("") + (rs.length > 2 ? `<span class="chip" title="${esc(rs.join(", "))}">+${rs.length - 2}</span>` : "");
 }
+// Onderdelen op de kaart waar je op kunt klikken zonder de klus te openen, hebben data-act.
+function videoChip(c) {
+  const n = Array.isArray(c.links) ? c.links.length : 0;
+  return n ? `<button type="button" class="chip vid" data-act="video">▶ ${n === 1 ? "video" : `${n} video's`}</button>` : "";
+}
+function noteIcon(c) {
+  return String(c.notes || "").trim() ? `<button type="button" class="note-i" data-act="note" aria-label="Notitie lezen"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2h10v8l-4 4H3zM9 14v-4h4M5.5 5.5h5M5.5 8h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></button>` : "";
+}
+const subsOf = c => Array.isArray(c.subtasks) ? c.subtasks : [];
+const openSubs = new Set();   // kaarten waarvan de subtaken zijn uitgeklapt
+function subtasksHTML(c) {
+  const subs = subsOf(c), done = subs.filter(s => s.done).length, open = openSubs.has(c.id);
+  if (!subs.length) return "";
+  return `<div class="subs"><button type="button" class="sub-t${done === subs.length ? " all" : ""}" data-act="subs" aria-expanded="${open}">
+      <span>${done} van ${subs.length} ${subs.length === 1 ? "subtaak" : "subtaken"}</span><i><b style="width:${(done / subs.length) * 100}%"></b></i><span aria-hidden="true">${open ? "▴" : "▾"}</span></button>
+    ${open ? `<div class="sub-l" data-act="none">${subs.map((s, i) => `<label class="${s.done ? "done" : ""}"><input type="checkbox" class="s-sub" data-i="${i}"${s.done ? " checked" : ""}><span>${esc(s.title)}</span></label>`).join("")}</div>` : ""}</div>`;
+}
 function cardHTML(c) {
   const s = statusOf(c.status), a = parse(c.start), b = parse(c.end);
   const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
   return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
     <div class="t">${esc(c.title)}</div>
-    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${Array.isArray(c.links) && c.links.length ? `<span class="chip vid">${c.links.length} ${c.links.length === 1 ? "video" : "video's"}</span>` : ""}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}</div>
+    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}</div>${subtasksHTML(c)}
   </article>`;
 }
 
@@ -381,6 +399,7 @@ function openEditor(card, preset = {}) {
   $("e-helpers").value = (editing.helpers || []).join(", ");
   matEd.render(editing.materials || []);
   expEd.render(editing.expenses || []);
+  subEd.render(subsOf(editing));
   syncExtra();
   $("e-who").value = editing.who || "";
   // Oude kaarten zonder uitsplitsing: zet het oude budget bij arbeid zodat er niets verdwijnt.
@@ -410,7 +429,7 @@ $("form").addEventListener("submit", e => {
     orderBy: $("e-orderby").value || null, ordered: $("e-ordered").checked,
     hours: $("e-hours").value === "" ? null : Math.max(0, Number($("e-hours").value)),
     helpers: $("e-helpers").value.split(",").map(x => x.trim()).filter(Boolean),
-    materials: matEd.read(), expenses: expEd.read(),
+    materials: matEd.read(), expenses: expEd.read(), subtasks: subEd.read().filter(s => s.title),
     phase: $("e-phase").value, house: $("e-house").value, status, start, end,
     who: $("e-who").value,
     material: $("e-material").value === "" ? null : Math.max(0, Number($("e-material").value)),
@@ -425,17 +444,64 @@ $("form").addEventListener("submit", e => {
 // Videolinks (tutorials): meerdere per klus. Alleen https-links worden klikbaar.
 const safeUrl = u => /^https:\/\/[^\s]+$/i.test(String(u || "").trim()) ? String(u).trim() : null;
 const linkLabel = l => l.title || (safeUrl(l.url) ? new URL(safeUrl(l.url)).hostname.replace(/^www\./, "") : l.url);
+// Herkent YouTube (ook Shorts) en Vimeo; geeft het adres van de ingesloten speler, anders null.
+function embedOf(url) {
+  const s = safeUrl(url);
+  if (!s) return null;
+  let u; try { u = new URL(s); } catch (e) { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, ""), p = u.pathname.split("/").filter(Boolean);
+  if (host === "youtu.be" || host === "youtube.com" || host === "youtube-nocookie.com") {
+    const id = host === "youtu.be" ? p[0] : p[0] === "watch" ? u.searchParams.get("v") : ["shorts", "embed", "live"].includes(p[0]) ? p[1] : null;
+    if (!/^[\w-]{11}$/.test(id || "")) return null;
+    const t = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(u.searchParams.get("t") || u.searchParams.get("start") || "");
+    const start = t ? (t[1] || 0) * 3600 + (t[2] || 0) * 60 + Number(t[3] || 0) : 0;
+    return { src: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0${start ? `&start=${start}` : ""}`, tall: p[0] === "shorts" };
+  }
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const i = p.findIndex(x => /^\d+$/.test(x));
+    if (i < 0) return null;
+    const h = /^[0-9a-f]+$/.test(p[i + 1] || "") ? p[i + 1] : u.searchParams.get("h");
+    return { src: `https://player.vimeo.com/video/${p[i]}?autoplay=1&dnt=1${h ? `&h=${encodeURIComponent(h)}` : ""}`, tall: false };
+  }
+  return null;
+}
+function openVideo(links, title) {
+  const show = i => {
+    const l = links[i], em = embedOf(l.url), box = $("v-frame");
+    $("v-title").textContent = l.title || title || "Video";
+    box.className = em ? (em.tall ? "tall" : "wide") : "";
+    if (em) {
+      const f = document.createElement("iframe");
+      f.src = em.src; f.title = $("v-title").textContent; f.allowFullscreen = true;
+      f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+      f.referrerPolicy = "strict-origin-when-cross-origin";   // zonder referrer weigert YouTube (fout 153)
+      box.replaceChildren(f);
+    } else box.innerHTML = `<p class="hint">Deze link kan niet binnen het bord worden afgespeeld.</p>`;
+    const u = safeUrl(l.url), a = $("v-ext");
+    a.hidden = !u; if (u) a.href = u; else a.removeAttribute("href");
+    $("v-list").innerHTML = links.length > 1 ? links.map((x, n) => `<button type="button" data-v="${n}" aria-pressed="${n === i}">${n + 1}. ${esc(linkLabel(x))}</button>`).join("") : "";
+  };
+  $("v-list").onclick = e => { const b = e.target.closest("[data-v]"); if (b) show(Number(b.dataset.v)); };
+  show(0);
+  document.documentElement.classList.add("modal");
+  $("vid").showModal();
+}
+$("v-close").addEventListener("click", () => $("vid").close());
+$("vid").addEventListener("click", e => { if (e.target === $("vid")) $("vid").close(); });
+$("vid").addEventListener("close", () => { $("v-frame").replaceChildren(); if (!$("dlg").open) document.documentElement.classList.remove("modal"); });
 function linkRow(l = { url: "", title: "" }) {
   const row = document.createElement("div");
   row.className = "lrow";
   row.innerHTML = `<input class="l-url" type="url" inputmode="url" placeholder="https://www.youtube.com/..." aria-label="Link">
     <input class="l-title" placeholder="Omschrijving (optioneel)" aria-label="Omschrijving" maxlength="100">
+    <button type="button" class="l-play">▶ Kijken</button>
     <a class="l-open" target="_blank" rel="noopener noreferrer">Openen</a>
     <button type="button" class="l-del" aria-label="Link verwijderen">×</button>`;
   row.querySelector(".l-url").value = l.url || "";
   row.querySelector(".l-title").value = l.title || "";
-  const sync = () => { const u = safeUrl(row.querySelector(".l-url").value); const a = row.querySelector(".l-open"); if (u) { a.href = u; a.hidden = false; } else { a.removeAttribute("href"); a.hidden = true; } };
+  const sync = () => { const u = safeUrl(row.querySelector(".l-url").value); const a = row.querySelector(".l-open"); if (u) { a.href = u; a.hidden = false; } else { a.removeAttribute("href"); a.hidden = true; } const v = !!embedOf(u); row.querySelector(".l-play").hidden = !v; if (v) a.hidden = true; };
   row.querySelector(".l-url").addEventListener("input", sync);
+  row.querySelector(".l-play").addEventListener("click", () => openVideo([{ url: row.querySelector(".l-url").value.trim(), title: row.querySelector(".l-title").value.trim() }], $("e-title").value));
   row.querySelector(".l-del").addEventListener("click", () => row.remove());
   sync();
   return row;
@@ -461,7 +527,7 @@ function rowEditor(boxId, addId, fields, onChange) {
     r.appendChild(del);
     return r;
   };
-  $(addId).addEventListener("click", () => { const r = row(); box.appendChild(r); r.querySelector("input").focus(); onChange(); });
+  $(addId).addEventListener("click", () => { const r = row(); box.appendChild(r); r.querySelector("input:not([type=checkbox])").focus(); onChange(); });
   return {
     render(items) { box.replaceChildren(...items.map(row)); },
     read() {
@@ -488,6 +554,15 @@ const expEd = rowEditor("e-exps", "e-addexp", [
   { k: "amount", ph: "€", type: "number", w: "90px" },
   { k: "date", ph: "Datum", type: "date", w: "minmax(0,1fr)" },
 ], () => syncExtra());
+const subEd = rowEditor("e-subs", "e-addsub", [
+  { k: "done", ph: "Klaar", type: "checkbox", w: "24px" },
+  { k: "title", ph: "Subtaak", w: "minmax(0,1fr)" },
+], () => {});
+$("e-subs").addEventListener("keydown", e => {   // Enter: volgende subtaak in plaats van opslaan
+  if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+  e.preventDefault();
+  if (e.target.value.trim()) $("e-addsub").click();
+});
 function syncExtra() {
   const mats = matEd.read(), exps = expEd.read();
   const mt = sumBy(mats, m => (num(m.qty) || 0) * (num(m.price) || 0));
@@ -537,7 +612,7 @@ document.addEventListener("pointermove", e => {
   if (!drag || drag.type === "bar") return;
   if (!drag.moving) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
-    drag.moving = true;
+    drag.moving = true; hideTip();
     const r = drag.el.getBoundingClientRect();
     drag.dx = e.clientX - r.left; drag.dy = e.clientY - r.top;
     drag.ghost = drag.el.cloneNode(true);
@@ -563,7 +638,7 @@ document.addEventListener("pointermove", e => {
 document.addEventListener("pointerup", e => {
   if (!drag || drag.type === "bar") return;
   const d = drag; drag = null;
-  if (!d.moving) { const c = cards.find(x => x.id === d.id); if (c) openEditor(c); return; }
+  if (!d.moving) { if (e.target.closest("[data-act]")) return; const c = cards.find(x => x.id === d.id); if (c) openEditor(c); return; }
   d.ghost.remove();
   const col = d.ph.closest(".col");
   if (!col) { render(); return; }
@@ -584,7 +659,7 @@ document.addEventListener("pointercancel", () => { if (drag && drag.ghost) drag.
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "z" && !$("dlg").open && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); return; }
   const card = e.target.closest && e.target.closest(".card");
-  if (card && e.key === "Enter") { const c = cards.find(x => x.id === card.dataset.id); if (c) openEditor(c); }
+  if (card && e.key === "Enter" && !e.target.closest("[data-act]")) { const c = cards.find(x => x.id === card.dataset.id); if (c) openEditor(c); }
 });
 
 // ---------- Slepen in de tijdlijn ----------
@@ -622,14 +697,63 @@ document.addEventListener("pointerup", () => {
   toast(`“${d.c.title}”: ${fmtD.format(parse(d.next.start))} – ${fmtD.format(parse(d.next.end))}`);
 });
 
+// ---------- Knoppen op de kaart: video, notitie, subtaken ----------
+function cardAction(el) {
+  const id = el.closest(".card").dataset.id, c = cards.find(x => x.id === id);
+  if (!c) return;
+  if (el.dataset.act === "video") {
+    // Eén link die niet ingesloten kan worden: meteen in een nieuw tabblad.
+    if (c.links.length === 1 && !embedOf(c.links[0].url) && safeUrl(c.links[0].url)) window.open(safeUrl(c.links[0].url), "_blank", "noopener");
+    else openVideo(c.links, c.title);
+  } else if (el.dataset.act === "note") showTip(el);
+  else if (el.dataset.act === "subs") {
+    openSubs.has(id) ? openSubs.delete(id) : openSubs.add(id);
+    render(); refocus(id, '[data-act="subs"]');
+  }
+}
+const refocus = (id, sel) => { const el = document.querySelector(`.card[data-id="${CSS.escape(id)}"] ${sel}`); if (el) el.focus({ preventScroll: true }); };
+document.addEventListener("change", e => {
+  const b = e.target.closest(".s-sub");
+  if (!b) return;
+  const id = b.closest(".card").dataset.id, before = cards.find(c => c.id === id);
+  if (!before) return;
+  put({ ...before, subtasks: subsOf(before).map((s, i) => i === Number(b.dataset.i) ? { ...s, done: b.checked } : s) }, before);
+  refocus(id, `.s-sub[data-i="${b.dataset.i}"]`);
+});
+let tipTimer;
+function showTip(btn) {
+  clearTimeout(tipTimer);
+  const c = cards.find(x => x.id === btn.closest(".card").dataset.id), tip = $("tip");
+  if (!c || drag) return;
+  tip.textContent = c.notes; tip.hidden = false;
+  const r = btn.getBoundingClientRect(), t = tip.getBoundingClientRect();
+  tip.style.left = Math.max(8, Math.min(r.left, innerWidth - t.width - 8)) + "px";
+  tip.style.top = (r.bottom + 6 + t.height <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - t.height - 6)) + "px";
+}
+function hideTip() { clearTimeout(tipTimer); $("tip").hidden = true; }
+document.addEventListener("pointerover", e => {
+  if (e.pointerType !== "mouse") return;
+  const b = e.target.closest('[data-act="note"]');
+  if (b) showTip(b);
+  else if (e.target.closest("#tip")) clearTimeout(tipTimer);
+  else if (!$("tip").hidden) { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 200); }
+});
+document.addEventListener("focusin", e => { const b = e.target.closest('[data-act="note"]'); if (b && b.matches(":focus-visible")) showTip(b); });
+document.addEventListener("focusout", e => { if (e.target.closest('[data-act="note"]')) hideTip(); });
+document.addEventListener("pointerdown", e => { if (!e.target.closest('#tip,[data-act="note"]')) hideTip(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") hideTip(); });
+addEventListener("scroll", e => { if (e.target !== $("tip")) hideTip(); }, true);
+
 // ---------- Overige knoppen ----------
 document.addEventListener("click", e => {
   const add = e.target.closest("[data-add]");
   if (add) openEditor(null, { status: add.dataset.add });
   const ed = e.target.closest("[data-edit]");
   if (ed) { const c = cards.find(x => x.id === ed.dataset.edit); if (c) openEditor(c); }
+  const act = e.target.closest(".card [data-act]");
   const un = e.target.closest(".unplanned .card");
-  if (un) { const c = cards.find(x => x.id === un.dataset.id); if (c) openEditor(c); }
+  if (act) cardAction(act);
+  else if (un) { const c = cards.find(x => x.id === un.dataset.id); if (c) openEditor(c); }
 });
 $("add").addEventListener("click", () => openEditor(null));
 $("undo").addEventListener("click", undo);
