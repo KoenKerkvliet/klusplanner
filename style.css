@@ -149,3 +149,11 @@ tr.bought td{color:var(--muted);text-decoration:line-through}
 .linkish{background:none;border:0;padding:0;color:var(--doing);text-align:left;text-decoration:underline;min-height:32px}
 @media(max-width:600px){.erow{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px!important}.erow input:first-child{grid-column:1/-1}
 .stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 10px 3px 8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--muted)}.stack td:empty{display:none}}
+
+/* Inloggen */
+.login{max-width:380px;margin:40px auto;padding:20px;display:grid;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.login label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.login input{font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+.login-err{margin:0;color:var(--accent);font-size:14px}
+body.locked main,body.locked .figures,body.locked .bar,body.locked #undo,body.locked #add{display:none}
+body.locked .top{padding-bottom:20px}

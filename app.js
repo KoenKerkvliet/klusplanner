@@ -68,7 +68,7 @@ const saving = c => (c.who === "zelf" ? num(c.labor) || 0 : 0);
 
 // ---------- Opslag ----------
 // Twee varianten met dezelfde vorm: lokaal (localStorage) of gedeeld (Claude artifact db).
-// Voor samenwerken via git/hosting kun je hier een derde variant toevoegen (bijv. Supabase).
+// De gehoste versie gebruikt supaStore, zodra config.js een Supabase-project bevat.
 let cards = [];
 let store = null;
 
@@ -112,6 +112,38 @@ function dbStore(db) {
     async remove(id) { await db.doc("cards/" + id).delete(); },
     watchSettings(cb) { db.doc("settings/main").onSnapshot(snap => cb(snap.exists ? snap.data() : {}), console.error); },
     async saveSettings(v) { await db.doc("settings/main").set(v); },
+  };
+}
+
+// Gedeelde opslag in Supabase: elke kaart is een rij met de velden in data.
+function supaStore(sb) {
+  const ok = ({ data, error }) => { if (error) throw error; return data; };
+  let timer;
+  return {
+    shared: true,
+    start(onData, onError) {
+      const load = async () => {
+        try {
+          onData(ok(await sb.from("klusbord_cards").select("id,data")).map(r => ({ ...r.data, id: r.id })));
+        } catch (e) { onError("Kon de klussen niet laden. Controleer je verbinding en herlaad de pagina."); console.error(e); }
+      };
+      const soon = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+      load();
+      // Bij (her)verbinden opnieuw laden, zodat gemiste wijzigingen er ook in komen.
+      sb.channel("klusbord").on("postgres_changes", { event: "*", schema: "public", table: "klusbord_cards" }, soon)
+        .subscribe(s => { if (s === "SUBSCRIBED") soon(); });
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(); });
+    },
+    async save({ id, ...data }) { ok(await sb.from("klusbord_cards").upsert({ id, data, updated_at: new Date().toISOString() })); },
+    async remove(id) { ok(await sb.from("klusbord_cards").delete().eq("id", id)); },
+    watchSettings(cb) {
+      const load = async () => {
+        try { cb((ok(await sb.from("klusbord_settings").select("data").eq("id", "main").maybeSingle()) || {}).data || {}); } catch (e) { console.error(e); }
+      };
+      load();
+      sb.channel("klusbord-settings").on("postgres_changes", { event: "*", schema: "public", table: "klusbord_settings" }, load).subscribe();
+    },
+    async saveSettings(data) { ok(await sb.from("klusbord_settings").upsert({ id: "main", data })); },
   };
 }
 
@@ -639,6 +671,36 @@ function onData(list, fromCache) {
   if (store.shared) showStatus(cards.length || fromCache ? "" : "Het bord is nog leeg. Voeg je eerste klus toe.");
   render();
 }
+async function bootSupabase(cfg) {
+  const sb = window.supabase.createClient(cfg.url, cfg.key);
+  const lock = msg => {
+    document.body.classList.add("locked"); $("login").hidden = false;
+    $("l-err").textContent = msg || ""; $("l-err").hidden = !msg;
+  };
+  const enter = async () => {
+    const { data, error } = await sb.from("klusbord_members").select("user_id").maybeSingle();
+    if (error) { console.error(error); return lock("Het bord is niet bereikbaar. Is het installatiescript al uitgevoerd in Supabase?"); }
+    $("logout").hidden = false;
+    if (!data) return lock("Je bent ingelogd, maar dit account heeft nog geen toegang tot het bord.");
+    document.body.classList.remove("locked"); $("login").hidden = true;
+    showStatus("Klussen laden…");
+    store = supaStore(sb); store.start(onData, showStatus);
+    store.watchSettings(v => { settings = v; render(); });
+  };
+  $("logout").onclick = async () => { await sb.auth.signOut({ scope: "local" }); location.reload(); };
+  $("login").onsubmit = async e => {
+    e.preventDefault();
+    const btn = $("login").querySelector("button"); btn.disabled = true;
+    try {
+      const { error } = await sb.auth.signInWithPassword({ email: $("l-email").value.trim(), password: $("l-pass").value });
+      if (error) lock(error.code === "invalid_credentials" ? "E-mailadres of wachtwoord klopt niet." : "Inloggen lukt nu niet. Probeer het zo nog eens.");
+      else { $("l-pass").value = ""; await enter(); }
+    } finally { btn.disabled = false; }
+  };
+  lock();
+  const { data } = await sb.auth.getSession();
+  if (data.session) await enter();
+}
 async function boot() {
   countdown();
   const h = location.hash.slice(1);
@@ -649,6 +711,7 @@ async function boot() {
     if (db) { store = dbStore(db); store.start(onData, showStatus); store.watchSettings(v => { settings = v || {}; render(); }); return; }
     showStatus("Gedeelde opslag is niet beschikbaar. Wijzigingen worden alleen in deze browser bewaard.");
   }
+  if (window.KLUS_SUPABASE) return bootSupabase(window.KLUS_SUPABASE);
   store = localStore; localStore.watchSettings(v => { settings = v; }); localStore.start(list => { cards = list; render(); });
 }
 boot();

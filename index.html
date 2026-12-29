@@ -20,6 +20,7 @@
         <p class="sub">sleutels 1 april 2027 · eigen huis weg 1 juni 2027 · <span id="countdown"></span></p>
       </div>
       <div class="actions">
+        <button id="logout" class="ghost" hidden>Uitloggen</button>
         <button id="undo" class="ghost" disabled title="Ongedaan maken (Ctrl+Z)">Ongedaan maken</button>
         <button id="add" class="primary">+ Nieuwe klus</button>
       </div>
@@ -46,6 +47,14 @@
     </div>
   </div>
 </header>
+
+<form id="login" class="login" hidden>
+  <h2>Inloggen</h2>
+  <label>E-mailadres<input id="l-email" type="email" autocomplete="username" required></label>
+  <label>Wachtwoord<input id="l-pass" type="password" autocomplete="current-password" required></label>
+  <p id="l-err" class="login-err" role="alert" hidden></p>
+  <button class="primary">Inloggen</button>
+</form>
 
 <main class="wrap">
   <p id="status" class="status" hidden></p>
@@ -115,7 +124,8 @@
 
 <div id="toast" class="toast" hidden><span id="toast-msg"></span><button id="toast-undo" class="link">Ongedaan maken</button></div>
 
-<script src="seed.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

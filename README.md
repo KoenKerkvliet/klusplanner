@@ -14,28 +14,26 @@ Geen build-stap: gewone HTML, CSS en JavaScript.
 | `index.html` | De pagina |
 | `style.css` | Opmaak |
 | `app.js` | Alle logica: bord, tijdlijn, slepen, bewerken en opslag |
-| `seed.js` | Startlijst met klussen, alleen gebruikt als het bord lokaal draait en nog leeg is |
+| `config.js` | Adres en publishable key van Supabase |
+| `supabase/schema.sql` | Tabellen en beveiliging |
+| `vendor/supabase.js` | supabase-js 2.121.0 |
 
 ## Lokaal draaien
-
-Open `index.html` via een simpele webserver, bijvoorbeeld:
 
 ```
 python3 -m http.server 8000
 ```
 
-en ga naar http://localhost:8000. Lokaal worden de gegevens in de browser bewaard (localStorage), dus alleen op dat apparaat.
+en ga naar http://localhost:8000. Zonder `config.js` bewaart het bord alles alleen in je eigen browser.
 
 ## Hosten met GitHub Pages
 
 Settings > Pages > Deploy from a branch, kies de branch en de map `/ (root)`. Elke push werkt de site daarna bij.
 
-Deze repository en de site zijn openbaar. Zet dus geen adres, documenten of andere persoonlijke gegevens in de code of in `seed.js`. Wat je op het bord invult, blijft in je eigen browser.
+Deze repository en de site zijn openbaar. Zet dus geen adres, documenten of andere persoonlijke gegevens in de code. De klussen zelf staan in Supabase, achter een inlog.
 
-## Samenwerken met meerdere mensen
+## Samenwerken
 
-Code op GitHub zetten (en bijvoorbeeld hosten met GitHub Pages) deelt alleen de **code**. Ieder die het bord opent krijgt dan zijn eigen lokale kopie van de klussen. Om samen in hetzelfde bord te werken is een gedeelde database nodig.
+Alle leden zien hetzelfde bord en elkaars wijzigingen. Alleen gebruikers in de tabel `klusbord_members` hebben toegang. Eerste keer: maak in Supabase een gebruiker aan (Authentication > Users) en voer `supabase/schema.sql` uit in de SQL Editor. Onderaan dat bestand staat hoe je iemand toegang geeft of die intrekt.
 
-Bovenin `app.js` staat de opslag als een los stukje (`localStore` en `dbStore`) met drie functies: `start`, `save` en `remove`. Een gedeelde variant, bijvoorbeeld met Supabase (tabel `cards` met dezelfde velden, plus realtime voor live updates), past daar direct naast. Inloggen of een gedeelde sleutel is dan ook nodig, zodat niet iedereen met de link kan schrijven.
-
-Velden van een kaart: `id`, `title`, `room`, `phase` (`voor` of `na`), `status` (`todo`, `doing`, `wait`, `done`), `start`, `end` (JJJJ-MM-DD), `budget` (euro), `notes`, `order`.
+Zet nooit een secret key of `service_role`-key in deze repository.
