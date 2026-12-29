@@ -155,7 +155,7 @@ tr.bought td{color:var(--muted);text-decoration:line-through}
 .login label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
 .login input{font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
 .login-err{margin:0;color:var(--accent);font-size:14px}
-body.locked main,body.locked .figures,body.locked .bar,body.locked #undo,body.locked #add{display:none}
+body.locked main,body.locked .figures,body.locked .bar,body.locked #undo,body.locked #needs,body.locked #add{display:none}
 body.locked .top{padding-bottom:20px}
 
 /* Video, notitie en subtaken */
@@ -188,3 +188,34 @@ button.chip.vid:hover{background:var(--doing);color:var(--card)}
 #v-list{display:flex;flex-wrap:wrap;gap:6px}
 #v-list button{padding:6px 12px;min-height:36px;border:1px solid var(--line);border-radius:99px;background:var(--bg)}
 #v-list button[aria-pressed=true]{background:var(--head);color:#fff}
+
+/* Materialen en benodigdheden */
+.needs{display:inline-flex;align-items:center;gap:8px}
+.needs b{background:var(--lime);color:#14201c;border-radius:99px;padding:0 8px;font-size:14px;line-height:22px}
+.sub-t svg{vertical-align:-3px}
+#e-mats .erow{grid-template-columns:24px minmax(0,1fr) 70px 80px minmax(0,1fr) 44px!important;padding:8px 0;border-bottom:1px solid var(--line)}
+#e-mats input[type=checkbox]{width:20px;height:20px;min-height:0;padding:0;grid-column:1}
+#e-mats .erow input[data-k=name]{grid-column:2/6}
+#e-mats .erow .l-del{grid-column:6;grid-row:1}
+#e-mats .erow input[data-k=artnr]{grid-column:2}
+.nf{display:grid;grid-template-columns:minmax(0,2fr) 80px 120px minmax(0,1fr) minmax(0,1.3fr) auto;gap:10px;align-items:end;padding:14px;margin-bottom:14px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.nf h3{grid-column:1/-1;font-size:18px}
+.nf label{display:grid;gap:4px;font-size:13px;color:var(--muted);font-weight:500}
+.nf input,.nf select{width:100%;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+.nf-b{display:flex;gap:8px}
+.n-del{background:none;border:0;min-width:40px;min-height:36px;font-size:20px;color:var(--muted)}
+@media(max-width:900px){.nf{grid-template-columns:repeat(2,minmax(0,1fr))}.nf-name,.nf-b{grid-column:1/-1}}
+@media(max-width:600px){#e-mats .erow{grid-template-columns:24px minmax(0,1fr) minmax(0,1fr) 44px!important}
+#e-mats .erow input[data-k=name]{grid-column:2/4}#e-mats .erow .l-del{grid-column:4}
+#e-mats .erow input[data-k=price]{grid-column:2}}
+@media(max-width:600px){
+table.shop tr{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding:6px 10px;border-top:1px solid var(--line)}
+table.shop td{display:block;border:0;padding:2px 0;order:3;font-size:13px;color:var(--muted)}
+table.shop td::before{float:none;width:auto;margin:0;content:attr(data-l) " "}
+table.shop td:nth-child(1),table.shop td:nth-child(2),table.shop td:nth-child(7){order:1}
+table.shop td:nth-child(1)::before,table.shop td:nth-child(2)::before,table.shop td:nth-child(6)::before,table.shop td:nth-child(7)::before{content:none}
+table.shop td:nth-child(1){display:flex}
+table.shop td:nth-child(2){flex:1 1 calc(100% - 110px);font-size:16px;color:var(--ink);overflow-wrap:anywhere}
+table.shop td:nth-child(3){margin-left:32px}table.shop td:nth-child(3):empty{display:block;margin-left:20px}table.shop td:empty::before{content:none}
+table.shop tr.bought td:nth-child(2){color:var(--muted)}
+.nf #nf-ok{flex:1}}

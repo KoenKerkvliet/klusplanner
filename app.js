@@ -67,8 +67,7 @@ const ownHours = c => (c.who === "zelf" || c.who === "deels") ? num(c.hours) || 
 const saving = c => (c.who === "zelf" ? num(c.labor) || 0 : 0);
 
 // ---------- Opslag ----------
-// Twee varianten met dezelfde vorm: lokaal (localStorage) of gedeeld (Claude artifact db).
-// De gehoste versie gebruikt supaStore, zodra config.js een Supabase-project bevat.
+// Twee varianten met dezelfde vorm: lokaal (localStorage), of gedeeld (Supabase) als config.js een project bevat.
 let cards = [];
 let store = null;
 
@@ -84,6 +83,10 @@ const localStore = {
   persist() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.list)); } catch (e) {} },
   watchSettings(cb) { let v = {}; try { v = JSON.parse(localStorage.getItem(LS_KEY + ".settings")) || {}; } catch (e) {} cb(v); },
   async saveSettings(v) { try { localStorage.setItem(LS_KEY + ".settings", JSON.stringify(v)); } catch (e) {} },
+  items() { try { return JSON.parse(localStorage.getItem(LS_KEY + ".items")) || []; } catch (e) { return []; } },
+  watchItems(cb) { cb(this.items()); },
+  async saveItem(m) { localStorage.setItem(LS_KEY + ".items", JSON.stringify([...this.items().filter(x => x.id !== m.id), m])); },
+  async removeItem(id) { localStorage.setItem(LS_KEY + ".items", JSON.stringify(this.items().filter(x => x.id !== id))); },
   async save(card) {
     const i = this.list.findIndex(c => c.id === card.id);
     if (i < 0) this.list.push({ ...card }); else this.list[i] = { ...card };
@@ -94,26 +97,6 @@ const localStore = {
     this.persist(); this.onData(this.list.map(c => ({ ...c })));
   },
 };
-
-function dbStore(db) {
-  return {
-    shared: true,
-    start(onData, onError) {
-      const timer = setTimeout(() => onError("Het laden duurt lang. Controleer je verbinding."), 10000);
-      db.collection("cards").onSnapshot(snap => {
-        clearTimeout(timer);
-        onData(snap.docs.map(d => ({ ...d.data(), id: d.id })), snap.metadata && snap.metadata.fromCache);
-      }, err => { clearTimeout(timer); onError("Kon de klussen niet laden."); console.error(err); });
-    },
-    async save(card) {
-      const { id, ...rest } = card;
-      await db.doc("cards/" + id).set(rest);
-    },
-    async remove(id) { await db.doc("cards/" + id).delete(); },
-    watchSettings(cb) { db.doc("settings/main").onSnapshot(snap => cb(snap.exists ? snap.data() : {}), console.error); },
-    async saveSettings(v) { await db.doc("settings/main").set(v); },
-  };
-}
 
 // Gedeelde opslag in Supabase: elke kaart is een rij met de velden in data.
 function supaStore(sb) {
@@ -143,6 +126,19 @@ function supaStore(sb) {
       load();
       sb.channel("klusbord-settings").on("postgres_changes", { event: "*", schema: "public", table: "klusbord_settings" }, load).subscribe();
     },
+    // Losse benodigdheden staan als eigen rijen (item:<id>) in dezelfde tabel, zodat twee mensen tegelijk kunnen toevoegen.
+    watchItems(cb) {
+      const load = async () => {
+        try { cb(ok(await sb.from("klusbord_settings").select("id,data").like("id", "item:%")).map(r => ({ ...r.data, id: r.id.slice(5) }))); }
+        catch (e) { showStatus("Kon de losse benodigdheden niet laden. Herlaad de pagina."); console.error(e); }
+      };
+      load();
+      sb.channel("klusbord-items").on("postgres_changes", { event: "*", schema: "public", table: "klusbord_settings" }, load)
+        .subscribe(s => { if (s === "SUBSCRIBED") load(); });
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+    },
+    async saveItem({ id, ...data }) { ok(await sb.from("klusbord_settings").upsert({ id: "item:" + id, data })); },
+    async removeItem(id) { ok(await sb.from("klusbord_settings").delete().eq("id", "item:" + id)); },
     async saveSettings(data) { ok(await sb.from("klusbord_settings").upsert({ id: "main", data })); },
   };
 }
@@ -172,7 +168,8 @@ async function undo() {
   const u = undoStack.pop();
   $("undo").disabled = !undoStack.length;
   if (!u) return;
-  if (u.before) {
+  if (u.item) await putItem(u.after, u.before);
+  else if (u.before) {
     const i = cards.findIndex(c => c.id === u.before.id);
     if (i < 0) cards.push(u.before); else cards[i] = u.before;
     render(); await store.save(u.before).catch(console.error);
@@ -185,8 +182,8 @@ async function undo() {
 
 // ---------- Weergave ----------
 const state = { view: "bord", phase: "", room: "", who: "-", house: "", q: "" };
-function visible() {
-  const q = state.q.trim().toLowerCase();
+function visible(search = true) {
+  const q = search ? state.q.trim().toLowerCase() : "";
   return cards.filter(c =>
     (!state.phase || c.phase === state.phase) &&
     (!state.house || (c.house || "nieuw") === state.house) &&
@@ -206,6 +203,7 @@ const byDate = (a, b) => {
 function render() {
   hideTip();
   renderFigures();
+  renderNeedsCount();
   renderRooms();
   if (state.view === "bord") renderBoard();
   else if (state.view === "tijdlijn") { renderTimeline(); renderLoad(); }
@@ -262,20 +260,27 @@ function noteIcon(c) {
   return String(c.notes || "").trim() ? `<button type="button" class="note-i" data-act="note" aria-label="Notitie lezen"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2h10v8l-4 4H3zM9 14v-4h4M5.5 5.5h5M5.5 8h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></button>` : "";
 }
 const subsOf = c => Array.isArray(c.subtasks) ? c.subtasks : [];
-const openSubs = new Set();   // kaarten waarvan de subtaken zijn uitgeklapt
-function subtasksHTML(c) {
-  const subs = subsOf(c), done = subs.filter(s => s.done).length, open = openSubs.has(c.id);
-  if (!subs.length) return "";
-  return `<div class="subs"><button type="button" class="sub-t${done === subs.length ? " all" : ""}" data-act="subs" aria-expanded="${open}">
-      <span>${done} van ${subs.length} ${subs.length === 1 ? "subtaak" : "subtaken"}</span><i><b style="width:${(done / subs.length) * 100}%"></b></i><span aria-hidden="true">${open ? "▴" : "▾"}</span></button>
-    ${open ? `<div class="sub-l" data-act="none">${subs.map((s, i) => `<label class="${s.done ? "done" : ""}"><input type="checkbox" class="s-sub" data-i="${i}"${s.done ? " checked" : ""}><span>${esc(s.title)}</span></label>`).join("")}</div>` : ""}</div>`;
+const matsOf = c => Array.isArray(c.materials) ? c.materials : [];
+const CART = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6h12l-1.3 7.5H3.300zM5 6l2-4M11 6 9 2M6.200 8.500v2.500M9.800 8.500v2.500" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+const openLists = new Set();   // uitgeklapte lijstjes op kaarten, als "id/soort"
+// Afvinklijst op de kaart: subtaken (done) of materialen (bought).
+const LISTS = {
+  subtasks: { of: subsOf, flag: "done", text: s => s.title, label: (d, n) => `${d} van ${n} ${n === 1 ? "subtaak" : "subtaken"}` },
+  materials: { of: matsOf, flag: "bought", text: m => `${num(m.qty) ? `${m.qty}× ` : ""}${m.name}`, label: (d, n) => `${CART} ${d} van ${n} in huis` },
+};
+function checklistHTML(c, kind) {
+  const L = LISTS[kind], items = L.of(c), done = items.filter(s => s[L.flag]).length, open = openLists.has(`${c.id}/${kind}`);
+  if (!items.length) return "";
+  return `<div class="subs"><button type="button" class="sub-t${done === items.length ? " all" : ""}" data-act="list" data-kind="${kind}" aria-expanded="${open}">
+      <span>${L.label(done, items.length)}</span><i><b style="width:${(done / items.length) * 100}%"></b></i><span aria-hidden="true">${open ? "▴" : "▾"}</span></button>
+    ${open ? `<div class="sub-l" data-act="none">${items.map((s, i) => `<label class="${s[L.flag] ? "done" : ""}"><input type="checkbox" class="s-sub" data-kind="${kind}" data-i="${i}"${s[L.flag] ? " checked" : ""}><span>${esc(L.text(s))}</span></label>`).join("")}</div>` : ""}</div>`;
 }
 function cardHTML(c) {
   const s = statusOf(c.status), a = parse(c.start), b = parse(c.end);
   const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
   return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
     <div class="t">${esc(c.title)}</div>
-    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}</div>${subtasksHTML(c)}
+    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
   </article>`;
 }
 
@@ -321,35 +326,103 @@ function renderTimeline() {
   $("unplanned-n").textContent = `(${unplanned.length})`;
 }
 
-function renderShopping() {
-  const onlyOpen = $("s-open").checked;
-  const rows = [];
-  for (const c of visible()) (c.materials || []).forEach((m, i) => { if (!onlyOpen || !m.bought) rows.push({ c, m, i }); });
-  const groups = {};
-  for (const r of rows) (groups[r.m.shop || "Winkel onbekend"] ||= []).push(r);
-  const total = sumBy(rows.filter(r => !r.m.bought), r => (num(r.m.qty) || 0) * (num(r.m.price) || 0));
-  $("s-total").textContent = rows.length ? `Nog te kopen: ${fmtE.format(total)}` : "";
-  $("shoplist").innerHTML = Object.keys(groups).sort((a, b) => a.localeCompare(b, "nl")).map(g => `<h3 class="sg">${esc(g)}</h3>
-    <table class="shop stack"><thead><tr><th></th><th>Wat</th><th>Art.nr.</th><th>Aantal</th><th>Prijs</th><th>Klus</th></tr></thead><tbody>
-    ${groups[g].map(({ c, m, i }) => `<tr class="${m.bought ? "bought" : ""}">
-      <td><input type="checkbox" class="s-buy" data-id="${esc(c.id)}" data-i="${i}" ${m.bought ? "checked" : ""} aria-label="Gekocht"></td>
-      <td>${esc(m.name)}</td><td>${esc(m.artnr || "")}</td><td>${esc(m.qty ?? "")}</td>
-      <td>${num(m.price) ? esc(fmtE.format(num(m.price) * (num(m.qty) || 1))) : ""}</td>
-      <td><button class="linkish" data-edit="${esc(c.id)}">${esc(c.title)}</button></td></tr>`).join("")}
-    </tbody></table>`).join("") || `<p class="hint">Nog geen materialen. Open een klus en voeg ze toe onder "Materialen en gereedschap".</p>`;
+// Benodigdheden: materialen van alle klussen plus losse spullen die niet bij een klus horen.
+let items = [];
+const needText = m => `${m.name || ""} ${m.shop || ""} ${m.artnr || ""}`.toLowerCase();
+function needRows() {
+  const q = state.q.trim().toLowerCase(), hit = m => !q || needText(m).includes(q);
+  const match = new Set(visible().map(c => c.id)), rows = [];
+  for (const c of visible(false)) matsOf(c).forEach((m, i) => { if (match.has(c.id) || hit(m)) rows.push({ c, m, i }); });
+  for (const m of items) if (hit(m)) rows.push({ m });
+  return rows;
 }
+function renderNeedsCount() {
+  const n = [...cards.flatMap(matsOf), ...items].filter(m => !m.bought).length;
+  $("needs-n").textContent = n; $("needs-n").hidden = !n;
+}
+function renderShopping() {
+  const onlyOpen = $("s-open").checked, all = needRows();
+  const rows = all.filter(r => !onlyOpen || !r.m.bought);
+  const groups = {};
+  for (const r of rows) (groups[r.m.shop || "Nog geen winkel"] ||= []).push(r);
+  const total = sumBy(all.filter(r => !r.m.bought), r => (num(r.m.qty) || 1) * (num(r.m.price) || 0));
+  $("s-total").textContent = total ? `Nog te kopen: ${fmtE.format(total)}` : "";
+  $("shoplist").innerHTML = Object.keys(groups).sort((a, b) => a.localeCompare(b, "nl")).map(g => `<h3 class="sg">${esc(g)}</h3>
+    <table class="shop stack"><thead><tr><th>In huis</th><th>Wat</th><th>Art.nr.</th><th>Aantal</th><th>Prijs</th><th>Klus</th><th></th></tr></thead><tbody>
+    ${groups[g].map(({ c, m, i }) => `<tr class="${m.bought ? "bought" : ""}">
+      <td><input type="checkbox" class="s-buy" data-id="${esc(c ? c.id : m.id)}"${c ? ` data-i="${i}"` : ""} ${m.bought ? "checked" : ""} aria-label="${esc(m.name)} in huis"></td>
+      <td>${c ? esc(m.name) : `<button class="linkish" data-item="${esc(m.id)}" title="Wijzigen">${esc(m.name)}</button>`}</td><td>${esc(m.artnr || "")}</td><td>${esc(m.qty ?? "")}</td>
+      <td>${num(m.price) ? esc(fmtE.format(num(m.price) * (num(m.qty) || 1))) : ""}</td>
+      <td>${c ? `<button class="linkish" data-edit="${esc(c.id)}">${esc(c.title)}</button>` : "Los"}</td>
+      <td><button class="n-del" data-del="${esc(c ? c.id : m.id)}"${c ? ` data-i="${i}"` : ""} aria-label="${esc(m.name)} verwijderen">×</button></td></tr>`).join("")}
+    </tbody></table>`).join("") || `<p class="hint">${all.length ? "Je hebt alles in huis." : "Nog niets op de lijst. Voeg hierboven iets toe, of zet materialen bij een klus."}</p>`;
+  const sel = $("n-card"), v = sel.value;
+  sel.innerHTML = `<option value="">Los, niet bij een klus</option>` + [...cards].sort((a, b) => String(a.title).localeCompare(b.title, "nl")).map(c => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join("");
+  sel.value = cards.some(c => c.id === v) ? v : "";
+  $("shops").innerHTML = [...new Set([...cards.flatMap(matsOf), ...items].map(m => m.shop).filter(Boolean))].sort().map(x => `<option value="${esc(x)}">`).join("");
+}
+// Losse spullen bewaren; before/after leeg betekent nieuw/verwijderd.
+async function putItem(before, after) {
+  const id = (after || before).id;
+  items = after ? (items.some(x => x.id === id) ? items.map(x => x.id === id ? after : x) : [...items, after]) : items.filter(x => x.id !== id);
+  render();
+  try { await (after ? store.saveItem(after) : store.removeItem(id)); } catch (e) { showStatus("Opslaan mislukt. Probeer het opnieuw."); console.error(e); }
+}
+function changeItem(before, after) { undoStack.push({ item: true, before, after }); $("undo").disabled = false; return putItem(before, after); }
 document.addEventListener("change", e => {
   const b = e.target.closest(".s-buy");
   if (!b) return;
-  const before = cards.find(c => c.id === b.dataset.id);
-  if (!before) return;
-  const materials = (before.materials || []).map((m, i) => i === Number(b.dataset.i) ? { ...m, bought: b.checked } : m);
-  put({ ...before, materials }, before);
+  const id = b.dataset.id;
+  if (b.dataset.i === undefined) { const it = items.find(x => x.id === id); if (it) changeItem(it, { ...it, bought: b.checked }); return; }
+  const before = cards.find(c => c.id === id);
+  if (before) put({ ...before, materials: matsOf(before).map((m, i) => i === Number(b.dataset.i) ? { ...m, bought: b.checked } : m) }, before);
+});
+let editItem = null;
+function resetNeedForm() {
+  editItem = null; $("nf").reset();
+  $("nf-h").textContent = "Iets toevoegen"; $("nf-ok").textContent = "Toevoegen"; $("nf-x").hidden = true;
+}
+$("nf-x").addEventListener("click", resetNeedForm);
+$("nf").addEventListener("submit", e => {
+  e.preventDefault();
+  const n = id => $(id).value === "" ? null : Math.max(0, Number($(id).value));
+  const old = editItem && items.find(x => x.id === editItem), cardId = $("n-card").value;
+  const m = { artnr: "", bought: false, ...old, name: $("n-name").value.trim(), qty: n("n-qty"), price: n("n-price"), shop: $("n-shop").value.trim() };
+  if (!m.name || !store) return;
+  const c = cardId && cards.find(x => x.id === cardId);
+  if (c) {
+    if (old) changeItem(old, null);
+    const { id, ...rest } = m;
+    put({ ...c, materials: [...matsOf(c), rest] }, c);
+  } else changeItem(old || null, { ...m, id: old ? old.id : uid() });
+  toast(old ? `“${m.name}” gewijzigd` : `“${m.name}” toegevoegd`);
+  resetNeedForm(); $("n-card").value = c ? c.id : ""; $("n-name").focus();
+});
+$("shoplist").addEventListener("click", e => {
+  const ed = e.target.closest("[data-item]"), del = e.target.closest("[data-del]");
+  if (ed) {
+    const m = items.find(x => x.id === ed.dataset.item);
+    if (!m) return;
+    editItem = m.id;
+    $("n-name").value = m.name; $("n-qty").value = m.qty ?? ""; $("n-price").value = m.price ?? ""; $("n-shop").value = m.shop || ""; $("n-card").value = "";
+    $("nf-h").textContent = "Wijzigen"; $("nf-ok").textContent = "Opslaan"; $("nf-x").hidden = false;
+    $("nf").scrollIntoView({ block: "nearest" }); $("n-name").focus();
+  } else if (del) {
+    const id = del.dataset.del;
+    if (del.dataset.i === undefined) {
+      const m = items.find(x => x.id === id);
+      if (!m) return;
+      if (editItem === id) resetNeedForm();
+      changeItem(m, null); toast(`“${m.name}” verwijderd`);
+    } else {
+      const c = cards.find(x => x.id === id), k = Number(del.dataset.i);
+      if (!c) return;
+      put({ ...c, materials: matsOf(c).filter((_, i) => i !== k) }, c); toast(`“${matsOf(c)[k].name}” verwijderd`);
+    }
+  }
 });
 function shoppingText() {
-  const lines = [];
-  for (const c of visible()) for (const m of c.materials || []) if (!m.bought) lines.push(`- ${m.qty ? m.qty + "× " : ""}${m.name}${m.artnr ? " (art. " + m.artnr + ")" : ""}${m.shop ? ", " + m.shop : ""} [${c.title}]`);
-  return lines.join("\n");
+  return needRows().filter(r => !r.m.bought).map(({ c, m }) => `- ${m.qty ? m.qty + "× " : ""}${m.name}${m.artnr ? " (art. " + m.artnr + ")" : ""}${m.shop ? ", " + m.shop : ""}${c ? ` [${c.title}]` : ""}`).join("\n");
 }
 
 function renderLoad() {
@@ -429,7 +502,7 @@ $("form").addEventListener("submit", e => {
     orderBy: $("e-orderby").value || null, ordered: $("e-ordered").checked,
     hours: $("e-hours").value === "" ? null : Math.max(0, Number($("e-hours").value)),
     helpers: $("e-helpers").value.split(",").map(x => x.trim()).filter(Boolean),
-    materials: matEd.read(), expenses: expEd.read(), subtasks: subEd.read().filter(s => s.title),
+    materials: matEd.read().filter(m => m.name), expenses: expEd.read(), subtasks: subEd.read().filter(s => s.title),
     phase: $("e-phase").value, house: $("e-house").value, status, start, end,
     who: $("e-who").value,
     material: $("e-material").value === "" ? null : Math.max(0, Number($("e-material").value)),
@@ -543,6 +616,7 @@ function rowEditor(boxId, addId, fields, onChange) {
   };
 }
 const matEd = rowEditor("e-mats", "e-addmat", [
+  { k: "bought", ph: "In huis", type: "checkbox", w: "24px" },
   { k: "name", ph: "Materiaal of gereedschap", w: "minmax(0,2fr)" },
   { k: "artnr", ph: "Art.nr.", w: "minmax(0,1fr)" },
   { k: "qty", ph: "Aantal", type: "number", w: "64px" },
@@ -558,10 +632,10 @@ const subEd = rowEditor("e-subs", "e-addsub", [
   { k: "done", ph: "Klaar", type: "checkbox", w: "24px" },
   { k: "title", ph: "Subtaak", w: "minmax(0,1fr)" },
 ], () => {});
-$("e-subs").addEventListener("keydown", e => {   // Enter: volgende subtaak in plaats van opslaan
+for (const [box, add] of [["e-subs", "e-addsub"], ["e-mats", "e-addmat"]]) $(box).addEventListener("keydown", e => {   // Enter: volgende regel in plaats van opslaan
   if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
   e.preventDefault();
-  if (e.target.value.trim()) $("e-addsub").click();
+  if (e.target.type !== "checkbox" && e.target.value.trim()) $(add).click();
 });
 function syncExtra() {
   const mats = matEd.read(), exps = expEd.read();
@@ -706,9 +780,10 @@ function cardAction(el) {
     if (c.links.length === 1 && !embedOf(c.links[0].url) && safeUrl(c.links[0].url)) window.open(safeUrl(c.links[0].url), "_blank", "noopener");
     else openVideo(c.links, c.title);
   } else if (el.dataset.act === "note") showTip(el);
-  else if (el.dataset.act === "subs") {
-    openSubs.has(id) ? openSubs.delete(id) : openSubs.add(id);
-    render(); refocus(id, '[data-act="subs"]');
+  else if (el.dataset.act === "list") {
+    const k = `${id}/${el.dataset.kind}`;
+    openLists.has(k) ? openLists.delete(k) : openLists.add(k);
+    render(); refocus(id, `[data-act="list"][data-kind="${el.dataset.kind}"]`);
   }
 }
 const refocus = (id, sel) => { const el = document.querySelector(`.card[data-id="${CSS.escape(id)}"] ${sel}`); if (el) el.focus({ preventScroll: true }); };
@@ -717,8 +792,9 @@ document.addEventListener("change", e => {
   if (!b) return;
   const id = b.closest(".card").dataset.id, before = cards.find(c => c.id === id);
   if (!before) return;
-  put({ ...before, subtasks: subsOf(before).map((s, i) => i === Number(b.dataset.i) ? { ...s, done: b.checked } : s) }, before);
-  refocus(id, `.s-sub[data-i="${b.dataset.i}"]`);
+  const kind = b.dataset.kind, L = LISTS[kind];
+  put({ ...before, [kind]: L.of(before).map((s, i) => i === Number(b.dataset.i) ? { ...s, [L.flag]: b.checked } : s) }, before);
+  refocus(id, `.s-sub[data-kind="${kind}"][data-i="${b.dataset.i}"]`);
 });
 let tipTimer;
 function showTip(btn) {
@@ -755,6 +831,7 @@ document.addEventListener("click", e => {
   if (act) cardAction(act);
   else if (un) { const c = cards.find(x => x.id === un.dataset.id); if (c) openEditor(c); }
 });
+$("needs").addEventListener("click", () => { setView("boodschappen"); $("view-boodschappen").scrollIntoView({ block: "start" }); });
 $("add").addEventListener("click", () => openEditor(null));
 $("undo").addEventListener("click", undo);
 $("toast-undo").addEventListener("click", undo);
@@ -810,6 +887,7 @@ async function bootSupabase(cfg) {
     showStatus("Klussen laden…");
     store = supaStore(sb); store.start(onData, showStatus);
     store.watchSettings(v => { settings = v; render(); });
+    store.watchItems(v => { items = v; render(); });
   };
   $("logout").onclick = async () => { await sb.auth.signOut({ scope: "local" }); location.reload(); };
   $("login").onsubmit = async e => {
@@ -829,14 +907,8 @@ async function boot() {
   countdown();
   const h = location.hash.slice(1);
   setView(["tijdlijn", "boodschappen"].includes(h) ? h : "bord");
-  if (window.claude && typeof window.claude.use === "function") {
-    showStatus("Klussen laden…");
-    const db = await window.claude.use("db").catch(() => null);
-    if (db) { store = dbStore(db); store.start(onData, showStatus); store.watchSettings(v => { settings = v || {}; render(); }); return; }
-    showStatus("Gedeelde opslag is niet beschikbaar. Wijzigingen worden alleen in deze browser bewaard.");
-  }
   if (window.KLUS_SUPABASE) return bootSupabase(window.KLUS_SUPABASE);
-  store = localStore; localStore.watchSettings(v => { settings = v; }); localStore.start(list => { cards = list; render(); });
+  store = localStore; localStore.watchItems(v => { items = v; }); localStore.watchSettings(v => { settings = v; }); localStore.start(list => { cards = list; render(); });
 }
 boot();
 }
