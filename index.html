@@ -22,6 +22,7 @@
       <div class="actions">
         <button id="logout" class="ghost" hidden>Uitloggen</button>
         <button id="undo" class="ghost" disabled title="Ongedaan maken (Ctrl+Z)">Ongedaan maken</button>
+        <button id="mine" class="ghost needs" aria-pressed="false" hidden>Voor mij <b id="mine-n"></b></button>
         <button id="needs" class="ghost needs" title="Overzicht van alles wat je nodig hebt"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6h12l-1.3 7.5H3.300zM5 6l2-4M11 6 9 2M6.200 8.500v2.500M9.800 8.500v2.500" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg> Benodigdheden <b id="needs-n" hidden></b></button>
         <button id="add" class="primary">+ Nieuwe klus</button>
       </div>
@@ -43,7 +44,8 @@
         </select>
         <select id="f-house" aria-label="Woning"><option value="">Beide woningen</option><option value="nieuw">Nieuwe woning</option><option value="huidig">Huidige woning</option></select>
         <select id="f-room" aria-label="Ruimte"><option value="">Alle ruimtes</option></select>
-        <select id="f-who" aria-label="Uitvoering"><option value="-">Iedereen</option><option value="zelf">Zelf</option><option value="deels">Deels zelf</option><option value="laten">Laten doen</option><option value="">Nog kiezen</option></select>
+        <select id="f-who" aria-label="Uitvoering"><option value="-">Zelf of laten doen</option><option value="zelf">Zelf</option><option value="deels">Deels zelf</option><option value="laten">Laten doen</option><option value="">Nog kiezen</option></select>
+        <select id="f-person" aria-label="Voor wie" hidden></select>
         <input id="f-q" type="search" placeholder="Zoeken" aria-label="Zoeken">
       </div>
     </div>
@@ -112,6 +114,7 @@
       <label>Start<input id="e-start" type="date"></label>
       <label>Eind<input id="e-end" type="date"></label>
     </div>
+    <fieldset class="rooms" id="e-people-f"><legend>Voor wie (meerdere mogelijk)</legend><div id="e-people" class="rp"></div></fieldset>
     <fieldset class="rooms"><legend>Subtaken</legend><div id="e-subs"></div><button type="button" id="e-addsub" class="addcol">+ Subtaak toevoegen</button></fieldset>
     <fieldset class="rooms"><legend>Materialenlijst (vink aan wat je al in huis hebt)</legend><div id="e-mats"></div><button type="button" id="e-addmat" class="addcol">+ Materiaal toevoegen</button><p id="e-mattotal" class="hint"></p></fieldset>
     <fieldset class="rooms"><legend>Links (winkel, website of video)</legend><div id="e-links"></div><button type="button" id="e-addlink" class="addcol">+ Link toevoegen</button></fieldset>

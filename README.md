@@ -10,6 +10,7 @@ Een klusbord in Trello-stijl voor de verbouwing van de nieuwe woning (sleutels 1
 - **Foto's** per klus (voor, tijdens, na), verkleind en besloten opgeslagen in Supabase Storage.
 - **Logboek**: wie wat wanneer heeft aangepast, bijgehouden door de database zelf.
 - **Links** naar winkels en websites, direct te openen vanaf de kaart.
+- **Voor wie**: koppel een klus aan een of meer personen. Met "Voor mij" zie je alleen wat er van jou gevraagd wordt.
 - Filteren op fase en ruimte, zoeken, en ongedaan maken (Ctrl+Z).
 
 Geen build-stap: gewone HTML, CSS en JavaScript.
@@ -22,6 +23,7 @@ Geen build-stap: gewone HTML, CSS en JavaScript.
 | `config.js` | Adres en publishable key van Supabase |
 | `supabase/schema.sql` | Tabellen en beveiliging |
 | `supabase/update-2-logboek-fotos.sql` | Uitbreiding: logboek en foto's (na schema.sql uitvoeren) |
+| `supabase/update-3-personen.sql` | Uitbreiding: namen van leden, om klussen aan te koppelen |
 | `vendor/supabase.js` | supabase-js 2.121.0 |
 
 ## Lokaal draaien

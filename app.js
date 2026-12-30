@@ -168,6 +168,14 @@ function supaStore(sb) {
       ok(await sb.storage.from(BUCKET).remove([p.path, p.thumb]));
     },
     async photoUrls(paths) { return ok(await sb.storage.from(BUCKET).createSignedUrls(paths, 3600)); },
+    watchPeople(cb) {
+      const load = async () => {
+        const { data, error } = await sb.rpc("klusbord_people");
+        if (error) console.error(error); else cb(data);   // zonder update-3-personen.sql blijft koppelen verborgen
+      };
+      load();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+    },
     async log(before) {
       let q = sb.from("klusbord_log").select("*").order("id", { ascending: false }).limit(LOG_PAGE);
       if (before) q = q.lt("id", before);
@@ -217,7 +225,24 @@ async function undo() {
 }
 
 // ---------- Weergave ----------
-const state = { view: "bord", phase: "", room: "", who: "-", house: "", q: "" };
+// Personen met toegang; null zolang de namen niet beschikbaar zijn. me = eigen gebruikers-id.
+let people = null, me = null;
+const personName = id => ((people || []).find(p => p.user_id === id) || {}).name || "Onbekend";
+const assignedOf = c => Array.isArray(c.assigned) ? c.assigned : [];
+function peopleChips(c) {
+  return people ? assignedOf(c).map(id => `<span class="chip person${id === me ? " me" : ""}">${id === me ? "Voor jou" : esc(personName(id))}</span>`).join("") : "";
+}
+function renderPeople() {
+  $("mine").hidden = $("f-person").hidden = !people;
+  if (!people) return;
+  const n = cards.filter(c => c.status !== "done" && assignedOf(c).includes(me)).length;
+  $("mine-n").textContent = n; $("mine").classList.toggle("alert", n > 0);
+  $("mine").setAttribute("aria-pressed", String(state.person === me));
+  $("f-person").hidden = state.view === "logboek";
+  $("f-person").innerHTML = `<option value="">Alle personen</option>` + [...people].sort((a, b) => (b.user_id === me) - (a.user_id === me)).map(p => `<option value="${esc(p.user_id)}">${p.user_id === me ? "Voor mij" : `Voor ${esc(p.name)}`}</option>`).join("") + `<option value="none">Nog niemand</option>`;
+  $("f-person").value = state.person;
+}
+const state = { person: "", view: "bord", phase: "", room: "", who: "-", house: "", q: "" };
 function visible(search = true) {
   const q = search ? state.q.trim().toLowerCase() : "";
   return cards.filter(c =>
@@ -225,6 +250,7 @@ function visible(search = true) {
     (!state.house || (c.house || "nieuw") === state.house) &&
     (!state.room || roomsOf(c).includes(state.room) || roomsOf(c).includes(WHOLE)) &&
     (state.who === "-" || (c.who || "") === state.who) &&
+    (!state.person || (state.person === "none" ? !assignedOf(c).length : assignedOf(c).includes(state.person))) &&
     (!q || `${c.title} ${roomsOf(c).join(" ")} ${c.notes || ""}`.toLowerCase().includes(q)));
 }
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
@@ -240,6 +266,7 @@ function render() {
   hideTip();
   renderFigures();
   renderNeedsCount();
+  renderPeople();
   renderRooms();
   if (state.view === "bord") renderBoard();
   else if (state.view === "tijdlijn") { renderTimeline(); renderLoad(); }
@@ -331,7 +358,7 @@ function cardHTML(c) {
   const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
   return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
     <div class="t">${esc(c.title)}</div>
-    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${siteChips(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}${photoIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
+    <div class="meta">${peopleChips(c)}${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${siteChips(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}${photoIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
   </article>`;
 }
 
@@ -502,7 +529,7 @@ function setView(v) {
   $("view-tijdlijn").hidden = v !== "tijdlijn";
   $("view-boodschappen").hidden = v !== "boodschappen";
   $("view-logboek").hidden = v !== "logboek";
-  for (const f of document.querySelectorAll(".filters select")) f.hidden = v === "logboek";
+  for (const f of document.querySelectorAll(".filters select:not(#f-person)")) f.hidden = v === "logboek";
   if (v === "logboek") loadLog();
   if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
   render();
@@ -519,6 +546,8 @@ function openEditor(card, preset = {}) {
   $("e-phase").value = editing.phase || "voor";
   $("e-house").value = editing.house || "nieuw";
   renderRoomPicker(roomsOf(editing));
+  $("e-people-f").hidden = !people;
+  $("e-people").innerHTML = (people || []).map(p => `<label class="pick"><input type="checkbox" value="${esc(p.user_id)}"${assignedOf(editing).includes(p.user_id) ? " checked" : ""}><span>${esc(p.name)}${p.user_id === me ? " (jij)" : ""}</span></label>`).join("");
   renderLinks(Array.isArray(editing.links) ? editing.links : []);
   $("e-orderby").value = editing.orderBy || "";
   $("e-ordered").checked = !!editing.ordered;
@@ -561,6 +590,7 @@ $("form").addEventListener("submit", e => {
     materials: matEd.read().filter(m => m.name), expenses: expEd.read(), subtasks: subEd.read().filter(s => s.title),
     phase: $("e-phase").value, house: $("e-house").value, status, start, end,
     who: $("e-who").value,
+    assigned: people ? [...$("e-people").querySelectorAll("input:checked")].map(i => i.value) : assignedOf(editing),
     material: $("e-material").value === "" ? null : Math.max(0, Number($("e-material").value)),
     labor: $("e-labor").value === "" ? null : Math.max(0, Number($("e-labor").value)),
     notes: $("e-notes").value.trim(),
@@ -1042,6 +1072,7 @@ const FIELDS = {
   house: ["woning", v => HOUSES[v] || plain(v)], who: ["uitvoering", v => WHO[v || ""] || ""], start: ["start", day], end: ["eind", day],
   orderBy: ["uiterlijk bestellen", day], ordered: ["besteld", v => v ? "ja" : "nee"], bought: ["in huis", v => v ? "ja" : "nee"],
   hours: ["eigen uren", plain], helpers: ["helpers", v => (v || []).join(", ")], material: ["materiaal", euro], labor: ["arbeid", euro],
+  assigned: ["voor wie", v => (v || []).map(personName).join(", ")],
   rooms: ["ruimtes", v => (v || []).join(", ")], notes: ["notitie", short], qty: ["aantal", plain], price: ["prijs", euro], shop: ["winkel", plain], artnr: ["artikelnummer", plain],
   hoursPerWeek: ["beschikbare uren per week", plain],
 };
@@ -1136,6 +1167,11 @@ $("f-phase").addEventListener("change", e => { state.phase = e.target.value; ren
 $("f-house").addEventListener("change", e => { state.house = e.target.value; render(); });
 $("f-room").addEventListener("change", e => { state.room = e.target.value; render(); });
 $("f-who").addEventListener("change", e => { state.who = e.target.value; render(); });
+$("f-person").addEventListener("change", e => { state.person = e.target.value; render(); });
+$("mine").addEventListener("click", () => {
+  state.person = state.person === me ? "" : me;
+  if (state.person && !["bord", "tijdlijn"].includes(state.view)) setView("bord"); else render();
+});
 $("f-q").addEventListener("input", e => { state.q = e.target.value; render(); });
 addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["bord", "tijdlijn", "boodschappen", "logboek"].includes(v)) setView(v); });
 $("s-open").addEventListener("change", render);
@@ -1186,6 +1222,8 @@ async function bootSupabase(cfg) {
     store.watchSettings(v => { settings = v; render(); });
     store.watchItems(v => { items = v; render(); });
     store.watchPhotos(v => { photos = v; render(); if ($("pd").open) renderPhotos(); });
+    me = data.user_id;
+    store.watchPeople(v => { people = v; render(); });
     $("tab-logboek").hidden = false;
     if (state.view === "logboek") loadLog();
   };
