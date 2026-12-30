@@ -152,15 +152,27 @@
   <p id="pd-msg" class="hint" role="status" hidden></p>
   <div id="pd-grid"></div>
   <div id="pd-big" hidden>
-    <img id="pb-img" alt="">
+    <button type="button" id="pb-open" aria-label="Foto op volledig scherm bekijken"><img id="pb-img" alt=""></button>
     <div class="pb-bar">
       <button type="button" id="pb-back" class="ghost">Alle foto's</button>
       <button type="button" id="pb-prev" class="ghost" aria-label="Vorige foto">‹</button>
       <button type="button" id="pb-next" class="ghost" aria-label="Volgende foto">›</button>
+      <button type="button" id="pb-fs" class="ghost">Volledig scherm</button>
+      <a id="pb-dl" class="ghost">Downloaden</a>
       <span id="pb-date" class="hint"></span><span class="grow"></span>
       <select id="pb-kind" aria-label="Moment"><option value="voor">Voor</option><option value="tijdens">Tijdens</option><option value="na">Na</option></select>
       <button type="button" id="pb-del" class="danger">Verwijderen</button>
     </div>
+  </div>
+</dialog>
+
+<dialog id="fs" aria-label="Foto op volledig scherm">
+  <div id="fs-box"><img id="fs-img" alt="" draggable="false"></div>
+  <div class="fs-bar">
+    <button type="button" id="fs-out" aria-label="Uitzoomen">−</button>
+    <button type="button" id="fs-in" aria-label="Inzoomen">+</button>
+    <a id="fs-dl">Downloaden</a>
+    <button type="button" id="fs-x" aria-label="Volledig scherm sluiten">×</button>
   </div>
 </dialog>
 

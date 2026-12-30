@@ -247,3 +247,15 @@ a.chip.site{display:inline-flex;gap:4px;max-width:100%;text-decoration:none;-web
 a.chip.site span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 a.chip.site:hover{background:var(--doing);color:var(--card)}
 #tip a{color:var(--doing)}
+
+/* Foto op volledig scherm */
+#pb-open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+a.ghost{display:inline-flex;align-items:center;color:inherit;text-decoration:none}
+#fs{width:100vw;height:100dvh;max-width:none;max-height:none;border-radius:0;background:#000;overflow:hidden}
+#fs-box{width:100%;height:100%;overflow:auto;display:flex;touch-action:pan-x pan-y;cursor:zoom-in;overscroll-behavior:contain;scrollbar-width:none}
+#fs-box.zoomed{cursor:grab}#fs-box.zoomed:active{cursor:grabbing}
+#fs-img{margin:auto;flex:none;display:block;user-select:none;-webkit-user-select:none}
+.fs-bar{position:absolute;top:max(10px,env(safe-area-inset-top));right:10px;display:flex;gap:6px}
+.fs-bar>*{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0 12px;border:1px solid rgb(255 255 255/.4);border-radius:8px;background:rgb(0 0 0/.7);color:#fff;font-size:18px;text-decoration:none}
+.fs-bar a{font-size:15px}.fs-bar button:disabled{opacity:.4}
+@media(max-width:600px){#pb-img{height:48dvh}}

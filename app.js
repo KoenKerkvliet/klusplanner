@@ -915,6 +915,7 @@ async function renderPhotos() {
       if (pdBig !== big.id) return;
       const i = list.indexOf(big);
       $("pb-img").src = url(big.path); $("pb-img").alt = `${KINDS[big.kind]}: ${$("pd-title").textContent}`;
+      $("pb-dl").href = downloadUrl(url(big.path), big);
       $("pb-kind").value = big.kind;
       $("pb-date").textContent = `${new Date(big.created_at).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })} · ${i + 1} van ${list.length}`;
       $("pb-prev").disabled = i === 0; $("pb-next").disabled = i === list.length - 1;
@@ -923,9 +924,61 @@ async function renderPhotos() {
     } else for (const im of $("pd-grid").querySelectorAll("img[data-src]")) im.src = url(im.dataset.src);
   } catch (e) { pdMsg("Kon de foto's niet laden. Controleer je verbinding."); console.error(e); }
 }
+// Met download= stuurt de opslag het bestand als download mee, ook al staat het op een ander domein.
+function downloadUrl(u, p) {
+  const c = cards.find(x => x.id === p.card_id);
+  const name = `${c ? c.title : "klus"} ${p.kind} ${iso(new Date(p.created_at))}`.normalize("NFD").replace(/[^\w -]/g, "").trim().replace(/\s+/g, "-").slice(0, 80);
+  return `${u}${u.includes("?") ? "&" : "?"}download=${encodeURIComponent(name + ".jpg")}`;
+}
+// Volledig scherm: knoppen, scrollwiel, dubbelklik of twee vingers om te zoomen; slepen om te verschuiven.
+let fsZ = 1;
+const fsBox = $("fs-box"), fsImg = $("fs-img"), FS_MAX = 8;
+function fsZoom(z, x = fsBox.clientWidth / 2, y = fsBox.clientHeight / 2) {
+  if (!fsImg.naturalWidth) return;
+  const a = fsImg.getBoundingClientRect(), b = fsBox.getBoundingClientRect();
+  const px = a.width ? (x + b.left - a.left) / a.width : .5, py = a.height ? (y + b.top - a.top) / a.height : .5;   // punt dat op zijn plek moet blijven
+  fsZ = Math.min(FS_MAX, Math.max(1, z));
+  const fit = Math.min(fsBox.clientWidth / fsImg.naturalWidth, fsBox.clientHeight / fsImg.naturalHeight);
+  fsImg.style.width = fsImg.naturalWidth * fit * fsZ + "px"; fsImg.style.height = fsImg.naturalHeight * fit * fsZ + "px";
+  const n = fsImg.getBoundingClientRect();
+  fsBox.scrollLeft += n.left + px * n.width - b.left - x; fsBox.scrollTop += n.top + py * n.height - b.top - y;
+  fsBox.classList.toggle("zoomed", fsZ > 1);
+  $("fs-out").disabled = fsZ <= 1; $("fs-in").disabled = fsZ >= FS_MAX;
+}
+function openFull() {
+  if (!$("pb-img").src) return;
+  fsImg.style.width = fsImg.style.height = "";
+  fsImg.src = $("pb-img").src; fsImg.alt = $("pb-img").alt; $("fs-dl").href = $("pb-dl").href;
+  $("fs").showModal(); fsZoom(1);
+}
+fsImg.addEventListener("load", () => fsZoom(1));
+addEventListener("resize", () => { if ($("fs").open) fsZoom(fsZ); });
+$("pb-open").addEventListener("click", openFull);
+$("pb-fs").addEventListener("click", openFull);
+$("fs-in").addEventListener("click", () => fsZoom(fsZ * 1.5));
+$("fs-out").addEventListener("click", () => fsZoom(fsZ / 1.5));
+$("fs-x").addEventListener("click", () => $("fs").close());
+$("fs").addEventListener("close", () => fsImg.removeAttribute("src"));
+$("fs").addEventListener("keydown", e => { if (e.key === "+" || e.key === "=") fsZoom(fsZ * 1.5); if (e.key === "-") fsZoom(fsZ / 1.5); });
+fsBox.addEventListener("dblclick", e => fsZoom(fsZ > 1 ? 1 : 2.5, e.clientX, e.clientY));
+fsBox.addEventListener("wheel", e => { e.preventDefault(); fsZoom(fsZ * Math.exp(-e.deltaY * (e.deltaMode ? .05 : .002)), e.clientX, e.clientY); }, { passive: false });
+let fsPan = null, fsPinch = null;
+fsBox.addEventListener("pointerdown", e => { if (e.pointerType === "mouse" && e.button === 0) { fsPan = { x: e.clientX, y: e.clientY }; fsBox.setPointerCapture(e.pointerId); } });
+fsBox.addEventListener("pointermove", e => { if (fsPan) { fsBox.scrollLeft -= e.clientX - fsPan.x; fsBox.scrollTop -= e.clientY - fsPan.y; fsPan = { x: e.clientX, y: e.clientY }; } });
+for (const t of ["pointerup", "pointercancel"]) fsBox.addEventListener(t, () => { fsPan = null; });
+const span = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+fsBox.addEventListener("touchstart", e => { if (e.touches.length === 2) { e.preventDefault(); fsPinch = { d: span(e.touches), z: fsZ }; } }, { passive: false });
+fsBox.addEventListener("touchmove", e => {
+  if (!fsPinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  fsZoom(fsPinch.z * span(e.touches) / fsPinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+}, { passive: false });
+fsBox.addEventListener("touchend", e => { if (e.touches.length < 2) fsPinch = null; });
+
 // Verkleint in de browser; daarmee verdwijnt ook de locatie die telefoons in foto's opslaan.
-async function shrink(bmp, max, q) {
-  const f = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas");
+// De grens is het aantal pixels, zodat tekst op lange schermafbeeldingen leesbaar blijft.
+async function shrink(bmp, pixels, q) {
+  const f = Math.min(1, Math.sqrt(pixels / (bmp.width * bmp.height)), 8000 / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas");
   cv.width = Math.max(1, Math.round(bmp.width * f)); cv.height = Math.max(1, Math.round(bmp.height * f));
   const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
   const b = await new Promise(r => cv.toBlob(r, "image/jpeg", q));
@@ -942,7 +995,7 @@ async function addPhotos(files, card_id, kind) {
     catch (e) { bad.push(`${f.name} kan deze browser niet lezen (probeer JPG of PNG)`); continue; }
     try {
       const id = crypto.randomUUID(), row = { id, card_id, kind, path: `${card_id}/${id}.jpg`, thumb: `${card_id}/${id}_klein.jpg` };
-      await store.addPhoto(row, await shrink(bmp, 2000, .82), await shrink(bmp, 480, .75));
+      await store.addPhoto(row, await shrink(bmp, 5e6, .85), await shrink(bmp, 2e5, .75));
       if (!photos.some(p => p.id === id)) photos = [...photos, { ...row, created_at: new Date().toISOString() }];
       render(); if ($("pd").open) renderPhotos();
     } catch (e) { bad.push(`${f.name} is niet geüpload, probeer het opnieuw`); console.error(e); }
