@@ -2,6 +2,7 @@
 // ---------- Instellingen ----------
 const STATUSES = [
   { id: "todo", name: "Te doen", c: "var(--todo)" },
+  { id: "plan", name: "Gepland", c: "var(--plan)" },
   { id: "doing", name: "Bezig", c: "var(--doing)" },
   { id: "wait", name: "Wacht op levering of vakman", c: "var(--wait)" },
   { id: "done", name: "Klaar", c: "var(--done)" },
