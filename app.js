@@ -288,9 +288,16 @@ function roomChips(c) {
   return rs.slice(0, 2).map(r => `<span class="chip">${esc(r.replace(/ \(.*\)$/, ""))}</span>`).join("") + (rs.length > 2 ? `<span class="chip" title="${esc(rs.join(", "))}">+${rs.length - 2}</span>` : "");
 }
 // Onderdelen op de kaart waar je op kunt klikken zonder de klus te openen, hebben data-act.
+const linksOf = c => Array.isArray(c.links) ? c.links : [];
+const videosOf = c => linksOf(c).filter(l => embedOf(l.url));
 function videoChip(c) {
-  const n = Array.isArray(c.links) ? c.links.length : 0;
+  const n = videosOf(c).length;
   return n ? `<button type="button" class="chip vid" data-act="video">▶ ${n === 1 ? "video" : `${n} video's`}</button>` : "";
+}
+// Websites openen direct vanaf de kaart; de rest staat in het bewerkscherm.
+function siteChips(c) {
+  const ls = linksOf(c).filter(l => safeUrl(l.url) && !embedOf(l.url));
+  return ls.slice(0, 3).map(l => `<a class="chip vid site" data-act="link" draggable="false" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(l.url))}" title="${esc(l.url)}"><span>${esc(linkLabel(l))}</span> ↗</a>`).join("") + (ls.length > 3 ? `<span class="chip">+${ls.length - 3} links</span>` : "");
 }
 let photos = null;   // null zolang foto's niet beschikbaar zijn
 const photosOf = id => (photos || []).filter(p => p.card_id === id);
@@ -323,7 +330,7 @@ function cardHTML(c) {
   const when = a ? (b && +b !== +a ? `${fmtD.format(a)} – ${fmtD.format(b)}` : fmtD.format(a)) : "";
   return `<article class="card${c.status === "done" ? " done" : ""}" data-id="${esc(c.id)}" style="--c:${s.c}" tabindex="0">
     <div class="t">${esc(c.title)}</div>
-    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}${photoIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
+    <div class="meta">${roomChips(c)}<span class="chip house h-${esc(c.house || "nieuw")}">${esc(HOUSES[c.house || "nieuw"] || c.house)}</span>${c.phase === "na" ? `<span class="chip na">na verhuizing</span>` : c.phase === "pre" ? `<span class="chip na">vóór sleutels</span>` : ""}${when ? `<span>${esc(when)}</span>` : ""}${cost(c) ? `<span>${esc(fmtE.format(cost(c)))}</span>` : ""}${orderChip(c)}${num(c.hours) && c.who !== "laten" ? `<span>${esc(num(c.hours))} u</span>` : ""}${spentOf(c) ? `<span class="${spentOf(c) > cost(c) && cost(c) ? "over" : ""}">${esc(fmtE.format(spentOf(c)))} uitgegeven</span>` : ""}${videoChip(c)}${siteChips(c)}${c.who || hasCost(c) ? `<span class="chip who ${esc(c.who || "open")}">${esc(WHO[c.who || ""] || "Nog kiezen")}</span>` : ""}${noteIcon(c)}${photoIcon(c)}</div>${checklistHTML(c, "subtasks")}${checklistHTML(c, "materials")}
   </article>`;
 }
 
@@ -566,8 +573,13 @@ $("form").addEventListener("submit", e => {
   $("dlg").close(); editing = null;
   put(full, before);
 });
-// Videolinks (tutorials): meerdere per klus. Alleen https-links worden klikbaar.
-const safeUrl = u => /^https:\/\/[^\s]+$/i.test(String(u || "").trim()) ? String(u).trim() : null;
+// Links per klus: websites, winkels en video's. "gamma.nl" wordt https://gamma.nl; alleen http(s) wordt klikbaar.
+const fixUrl = u => { const t = String(u || "").trim(); return /^[\w-]+(\.[\w-]+)+([/?#:]\S*)?$/.test(t) ? "https://" + t : t; };
+function safeUrl(u) {
+  const t = fixUrl(u);
+  if (!/^https?:\/\/\S+$/i.test(t)) return null;
+  try { new URL(t); return t; } catch (e) { return null; }
+}
 const linkLabel = l => l.title || (safeUrl(l.url) ? new URL(safeUrl(l.url)).hostname.replace(/^www\./, "") : l.url);
 // Herkent YouTube (ook Shorts) en Vimeo; geeft het adres van de ingesloten speler, anders null.
 function embedOf(url) {
@@ -617,8 +629,8 @@ $("vid").addEventListener("close", () => { $("v-frame").replaceChildren(); if (!
 function linkRow(l = { url: "", title: "" }) {
   const row = document.createElement("div");
   row.className = "lrow";
-  row.innerHTML = `<input class="l-url" type="url" inputmode="url" placeholder="https://www.youtube.com/..." aria-label="Link">
-    <input class="l-title" placeholder="Omschrijving (optioneel)" aria-label="Omschrijving" maxlength="100">
+  row.innerHTML = `<input class="l-url" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="bijv. gamma.nl of een YouTube-link" aria-label="Link">
+    <input class="l-title" placeholder="Naam (optioneel)" aria-label="Omschrijving" maxlength="100">
     <button type="button" class="l-play">▶ Kijken</button>
     <a class="l-open" target="_blank" rel="noopener noreferrer">Openen</a>
     <button type="button" class="l-del" aria-label="Link verwijderen">×</button>`;
@@ -699,7 +711,7 @@ function syncExtra() {
 }
 
 function renderLinks(links) { const box = $("e-links"); box.replaceChildren(...links.map(linkRow)); }
-const readLinks = () => [...$("e-links").querySelectorAll(".lrow")].map(r => ({ url: r.querySelector(".l-url").value.trim(), title: r.querySelector(".l-title").value.trim() })).filter(l => l.url);
+const readLinks = () => [...$("e-links").querySelectorAll(".lrow")].map(r => ({ url: fixUrl(r.querySelector(".l-url").value), title: r.querySelector(".l-title").value.trim() })).filter(l => l.url);
 $("e-addlink").addEventListener("click", () => { const r = linkRow(); $("e-links").appendChild(r); r.querySelector(".l-url").focus(); });
 
 function renderRoomPicker(sel) {
@@ -827,11 +839,8 @@ document.addEventListener("pointerup", () => {
 function cardAction(el) {
   const id = el.closest(".card").dataset.id, c = cards.find(x => x.id === id);
   if (!c) return;
-  if (el.dataset.act === "video") {
-    // Eén link die niet ingesloten kan worden: meteen in een nieuw tabblad.
-    if (c.links.length === 1 && !embedOf(c.links[0].url) && safeUrl(c.links[0].url)) window.open(safeUrl(c.links[0].url), "_blank", "noopener");
-    else openVideo(c.links, c.title);
-  } else if (el.dataset.act === "note") showTip(el);
+  if (el.dataset.act === "video") openVideo(videosOf(c), c.title);
+  else if (el.dataset.act === "note") showTip(el);
   else if (el.dataset.act === "photos") openPhotos(c);
   else if (el.dataset.act === "list") {
     const k = `${id}/${el.dataset.kind}`;
@@ -854,7 +863,9 @@ function showTip(btn) {
   clearTimeout(tipTimer);
   const c = cards.find(x => x.id === btn.closest(".card").dataset.id), tip = $("tip");
   if (!c || drag) return;
-  tip.textContent = c.notes; tip.hidden = false;
+  // Webadressen in een notitie zijn aanklikbaar.
+  tip.innerHTML = String(c.notes).split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/i).map((t, i) => i % 2 && safeUrl(t) ? `<a href="${esc(t)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>` : esc(t)).join("");
+  tip.hidden = false;
   const r = btn.getBoundingClientRect(), t = tip.getBoundingClientRect();
   tip.style.left = Math.max(8, Math.min(r.left, innerWidth - t.width - 8)) + "px";
   tip.style.top = (r.bottom + 6 + t.height <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - t.height - 6)) + "px";

@@ -241,3 +241,9 @@ table.shop tr.bought td:nth-child(2){color:var(--muted)}
 .lg-l time{color:var(--muted);font-size:14px;line-height:24px}
 .lg-w{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:600px){.tabs button{padding:12px 11px;font-size:15px}.pg{grid-template-columns:repeat(3,minmax(0,1fr))}#pb-img{height:56dvh}}
+
+/* Links op de kaart */
+a.chip.site{display:inline-flex;gap:4px;max-width:100%;text-decoration:none;-webkit-touch-callout:none}
+a.chip.site span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+a.chip.site:hover{background:var(--doing);color:var(--card)}
+#tip a{color:var(--doing)}

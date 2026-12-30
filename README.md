@@ -9,6 +9,7 @@ Een klusbord in Trello-stijl voor de verbouwing van de nieuwe woning (sleutels 1
 - **Benodigdheden**: alle materialen van de klussen plus losse spullen, per winkel, af te vinken als je ze in huis hebt. Losse spullen staan als rijen `item:<id>` in `klusbord_settings`.
 - **Foto's** per klus (voor, tijdens, na), verkleind en besloten opgeslagen in Supabase Storage.
 - **Logboek**: wie wat wanneer heeft aangepast, bijgehouden door de database zelf.
+- **Links** naar winkels en websites, direct te openen vanaf de kaart.
 - Filteren op fase en ruimte, zoeken, en ongedaan maken (Ctrl+Z).
 
 Geen build-stap: gewone HTML, CSS en JavaScript.
